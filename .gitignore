@@ -1,0 +1,8 @@
+.build/
+bin/
+obj/
+release/
+
+# 舊版網頁儀表板產生的個人用量資料
+舊版網頁儀表板/*.json
+舊版網頁儀表板/dashboard.html
