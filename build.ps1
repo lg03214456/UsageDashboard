@@ -44,6 +44,8 @@ try {
     Write-Host ''
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     $env:DOTNET_NOLOGO = '1'
+    # .NET 用 UTF-8 輸出中文，PowerShell 也要用 UTF-8 讀，不然會變亂碼
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
     & $dotnet publish 'UsageBuddy\UsageBuddy.csproj' -c Release -r win-x64 --self-contained true `
         -p:PublishSingleFile=true -p:DebugType=none -o '.build\publish' 2>&1 | Out-Host

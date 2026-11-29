@@ -3,6 +3,8 @@
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot '.build') | Out-Null
 Start-Transcript -Path (Join-Path $PSScriptRoot '.build\tools-log.txt') -Force | Out-Null
+# npm、codex、claude 都用 UTF-8 輸出，PowerShell 也要用 UTF-8 讀，不然會變亂碼
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 try {
     Write-Host '=============================='
