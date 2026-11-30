@@ -68,6 +68,9 @@ namespace UsageBuddy
         public bool LongHair { get; set; } = true;
         public bool Walk { get; set; } = true;
         public bool FirstRunDone { get; set; } = false;
+        public int QuietStart { get; set; } = 1;    // 夜間暫停自動更新：開始（點），-1 = 關閉
+        public int QuietEnd { get; set; } = 7;      // 夜間暫停自動更新：結束（點）
+        public bool Chatter { get; set; } = true;   // 閒聊與整點報時
         public int ClaudeAutoMinutes { get; set; } = 30;   // 30 = 每半小時；0 = 只手動
 
         public static AppSettings Load()

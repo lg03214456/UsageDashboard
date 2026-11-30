@@ -21,6 +21,8 @@ namespace UsageBuddy
 
         readonly Canvas root = new Canvas { Width = 200, Height = 240 };
         readonly TranslateTransform jump = new TranslateTransform();
+        readonly ScaleTransform restScale = new ScaleTransform(1, 1, 100, 236);
+        bool resting;
         readonly Canvas eyesOpen = new Canvas { Width = 200, Height = 240 };
         readonly Canvas eyesClosed = new Canvas { Width = 200, Height = 240, Visibility = Visibility.Collapsed };
         readonly DispatcherTimer blinkTimer = new DispatcherTimer();
@@ -45,7 +47,10 @@ namespace UsageBuddy
             Height = 149;
             Stretch = Stretch.Uniform;
             Child = root;
-            root.RenderTransform = jump;
+            var rootTg = new TransformGroup();
+            rootTg.Children.Add(restScale);
+            rootTg.Children.Add(jump);
+            root.RenderTransform = rootTg;
 
             root.Children.Add(Ell(100, 234, 36, 5, "#4D000000"));
 
@@ -160,6 +165,9 @@ namespace UsageBuddy
             }
             g.Children.Add(Star(162, 110, 4, "#FFFFFF"));
 
+            // ---- 季節裝扮：12/15～12/31 戴聖誕帽 ----
+            if (Festive) ChristmasHat(g);
+
             // ---- 天線（額度燈，呼吸閃爍）----
             if (mood == Mood.Sleep)
             {
@@ -253,7 +261,7 @@ namespace UsageBuddy
             // 眨眼：每 2.5～5.5 秒一次
             if (mood != Mood.Sleep)
             {
-                blinkTimer.Tick += (s, e) => Blink();
+                blinkTimer.Tick += (s, e) => { if (!resting) Blink(); else ScheduleBlink(); };
                 Loaded += (s, e) => { ScheduleBlink(); blinkTimer.Start(); };
                 Unloaded += (s, e) => blinkTimer.Stop();
             }
@@ -322,6 +330,38 @@ namespace UsageBuddy
             k.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(.3)), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
             k.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(.6))));
             foot.BeginAnimation(TranslateTransform.YProperty, k);
+        }
+
+        // ---------------- 季節 / 休息 ----------------
+
+        /// <summary>12 月 15 日到 31 日，戴聖誕帽。</summary>
+        public static bool Festive => DateTime.Now.Month == 12 && DateTime.Now.Day >= 15;
+
+        static void ChristmasHat(Canvas g)
+        {
+            g.Children.Add(P("M66 52 C80 20 120 4 152 14 C140 22 134 34 136 52 Z", "#D93A3A"));
+            g.Children.Add(S("M86 40 C100 24 120 16 140 16", "#F06A6A", 3, .7));
+            var brim = new Rectangle { Width = 82, Height = 14, RadiusX = 7, RadiusY = 7, Fill = B("#FFFFFF"), RenderTransform = new RotateTransform(-4, 41, 7) };
+            Canvas.SetLeft(brim, 60);
+            Canvas.SetTop(brim, 44);
+            g.Children.Add(brim);
+            g.Children.Add(Ell(153, 14, 8, 8, "#FFFFFF"));
+        }
+
+        /// <summary>坐下來休息：身體往下縮一點、閉上眼睛。</summary>
+        public void Rest(bool on)
+        {
+            if (on == resting) return;
+            resting = on;
+            if (on) SetWalking(false, 0);
+            var dur = TimeSpan.FromSeconds(.35);
+            restScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(on ? .9 : 1, dur));
+            restScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(on ? 1.04 : 1, dur));
+            if (mood != Mood.Sleep)
+            {
+                eyesOpen.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+                eyesClosed.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         // ---------------- 互動動畫 ----------------

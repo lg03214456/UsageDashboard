@@ -17,6 +17,7 @@ namespace UsageBuddy
     {
         void Jump();
         void SetWalking(bool on, int dir);
+        void Rest(bool on);
     }
 
     /// <summary>
@@ -158,6 +159,17 @@ namespace UsageBuddy
             frame = 0;
             if (current.Count > 0) img.Source = current[0];
             flip.ScaleX = on && dir < 0 ? -1 : 1;   // 圖片面向右邊，往左走就翻轉
+        }
+
+        public void Rest(bool on)
+        {
+            var dur = TimeSpan.FromSeconds(.35);
+            var sy = new DoubleAnimation(on ? .92 : 1, dur);
+            if (!(img.RenderTransform is TransformGroup tg)) return;
+            ScaleTransform sq = null;
+            foreach (var t in tg.Children) if (t is ScaleTransform s && !ReferenceEquals(s, flip)) sq = s;
+            if (sq == null) { sq = new ScaleTransform(1, 1); tg.Children.Insert(0, sq); }
+            sq.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
         }
 
         public void Jump()

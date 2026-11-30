@@ -53,6 +53,14 @@ namespace UsageBuddy
         DateTime pauseUntil = DateTime.MinValue;
         DateTime nextDecision = DateTime.MinValue;
 
+        // 自動更新重試、互動
+        int failStreak;
+        readonly DispatcherTimer lifeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        int lastChimeHour = -1;
+        DateTime nextChat = DateTime.Now.AddMinutes(8);
+        DateTime restUntil = DateTime.MinValue;
+        readonly HashSet<string> predAlerted = new HashSet<string>();
+
         public MainWindow()
         {
             Title = "額度小幫手";
@@ -81,12 +89,17 @@ namespace UsageBuddy
             walkTimer.Start();
             palsTimer.Tick += (s, e) => PalsStep();
             palsTimer.Start();
+            lifeTimer.Tick += (s, e) => LifeStep();
+            lifeTimer.Start();
             Loaded += async (s, e) =>
             {
                 await RefreshAsync();
                 // 啟動時先更新一次 Claude 額度（自動更新有開、而且有裝 Claude Code）
                 if (settings.ClaudeAutoMinutes > 0 && ClaudePoller.FindClaude() != null) MaybePingClaude(true);
                 if (!settings.FirstRunDone) OpenWizard();
+                var today = DateTime.Now;
+                if (today.Month == 12 && (today.Day == 24 || today.Day == 25)) Say("聖誕快樂！今天也一起加油～", 5000);
+                else if (today.Month == 1 && today.Day == 1) Say("新年快樂！今年也請多多指教～", 5000);
             };
         }
 
@@ -168,6 +181,15 @@ namespace UsageBuddy
 
         void CharDown(object s, MouseButtonEventArgs e)
         {
+            if (e.ClickCount == 2)   // 點兩下：換一句話
+            {
+                mouseDown = false;
+                SetView(View.None);
+                (charHost.Content as ICharacter)?.Jump();
+                Say(Lines.Poke(rnd), 3500);
+                e.Handled = true;
+                return;
+            }
             mouseDown = true;
             dragged = false;
             downPos = e.GetPosition(this);
@@ -331,10 +353,88 @@ namespace UsageBuddy
                 sp.Children.Add(new TextBlock { Text = hint, FontSize = 12, Foreground = Ui.Dim, FontFamily = Ui.Font, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 2) });
             else
             {
+                var prov = name.ToLowerInvariant();
                 sp.Children.Add(Ui.Bar("5 小時額度", p.FiveHour, false));
+                AddPrediction(sp, History.Predict(prov, p.FiveHour, true, p.CapturedAt));
                 sp.Children.Add(Ui.Bar("每週額度", p.Week, false));
+                AddPrediction(sp, History.Predict(prov, p.Week, false, p.CapturedAt));
+                var spark = Sparkline(prov, dot);
+                if (spark != null) sp.Children.Add(spark);
             }
             return sp;
+        }
+
+        static void AddPrediction(StackPanel sp, History.Prediction pr)
+        {
+            if (pr == null) return;
+            var color = !pr.RunsOut ? Ui.B("#6FBF95") : pr.Eta.TotalHours < 1 ? Ui.Red : Ui.Amber;
+            sp.Children.Add(new TextBlock
+            {
+                Text = (pr.RunsOut ? "⚠ " : "") + pr.Text, FontSize = 11, Foreground = color,
+                FontFamily = Ui.Font, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 4)
+            });
+        }
+
+        /// <summary>近 12 小時，5 小時額度剩餘 % 的小折線圖。</summary>
+        static UIElement Sparkline(string provider, Brush color)
+        {
+            var pts = History.FiveHourSeries(provider, 12);
+            if (pts.Count < 3) return null;
+            const double W = 300, H = 30;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), start = now - 12 * 3600;
+            var line = new System.Windows.Shapes.Polyline { Stroke = color, StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round };
+            foreach (var (t, rem) in pts)
+                line.Points.Add(new Point((t - start) / (double)(now - start) * W, H - 2 - rem / 100 * (H - 4)));
+            var canvas = new Canvas { Width = W, Height = H, Background = Ui.B("#232A36"), Margin = new Thickness(0, 2, 0, 0) };
+            canvas.Children.Add(line);
+            var box = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            box.Children.Add(new TextBlock { Text = "近 12 小時 · 5 小時額度剩餘", FontSize = 10.5, Foreground = Ui.Dim, FontFamily = Ui.Font });
+            box.Children.Add(canvas);
+            return box;
+        }
+
+        bool IsQuiet(DateTime t)
+        {
+            int s = settings.QuietStart, e = settings.QuietEnd, h = t.Hour;
+            if (s < 0 || e < 0 || s == e) return false;
+            return s < e ? h >= s && h < e : h >= s || h < e;
+        }
+
+        /// <summary>每 5 秒：休息結束、整點報時、偶爾閒聊或坐下休息。</summary>
+        void LifeStep()
+        {
+            if (!IsVisible) return;
+            var now = DateTime.Now;
+            var cv = charHost.Content as ICharacter;
+            if (restUntil != DateTime.MinValue && now >= restUntil) { restUntil = DateTime.MinValue; cv?.Rest(false); }
+            if (!settings.Chatter || view != View.None || mouseDown || restUntil != DateTime.MinValue) return;
+            bool quiet = IsQuiet(now);
+
+            if (now.Minute == 0 && now.Hour != lastChimeHour)
+            {
+                lastChimeHour = now.Hour;
+                if (!quiet)
+                {
+                    cv?.Jump();
+                    var rems = AllRemaining().ToList();
+                    Say(Lines.Chime(now, rems.Count > 0 ? rems.Min() : (double?)null), 5000);
+                }
+                return;
+            }
+
+            if (now >= nextChat)
+            {
+                nextChat = now.AddMinutes(10 + rnd.NextDouble() * 10);
+                if (quiet) return;
+                if (lastMood != Mood.Sleep && rnd.NextDouble() < .35)
+                {
+                    restUntil = now.AddSeconds(10 + rnd.Next(8));
+                    pauseUntil = restUntil;
+                    cv?.Rest(true);
+                    Say("走累了，坐下來休息一下～", 3500);
+                }
+                else Say(Lines.Idle(now, lastMood, rnd), 4500);
+            }
         }
 
         UIElement BuildHud()
@@ -381,6 +481,18 @@ namespace UsageBuddy
                 RebuildCards();
                 if (settings.ClaudeAutoMinutes > 0) MaybePingClaude(true);   // 打開時先跑一次
             }, null, Ui.Toggle(autoOn)));
+            (int s, int e)[] quietPresets = { (-1, -1), (0, 6), (1, 7), (2, 8), (23, 7) };
+            string quietLabel = settings.QuietStart < 0 ? "關閉" : settings.QuietStart.ToString("00") + ":00–" + settings.QuietEnd.ToString("00") + ":00";
+            sp.Children.Add(Ui.MenuRow("夜間暫停自動更新：" + quietLabel, () =>
+            {
+                int i = Array.FindIndex(quietPresets, q => q.s == settings.QuietStart && q.e == settings.QuietEnd);
+                var next = quietPresets[(i + 1) % quietPresets.Length];
+                settings.QuietStart = next.s;
+                settings.QuietEnd = next.e;
+                settings.Save();
+                RebuildCards();
+            }, null, Ui.T("切換", 12, Ui.Dim)));
+            sp.Children.Add(Ui.MenuRow("閒聊與整點報時", () => { settings.Chatter = !settings.Chatter; settings.Save(); RebuildCards(); }, null, Ui.Toggle(settings.Chatter)));
             bool configured = ClaudeSetup.IsConfigured();
             sp.Children.Add(Ui.MenuRow(configured ? "Claude Code 狀態列：已設定 ✓" : "設定 Claude Code 狀態列",
                 () => { ClaudeSetup.Run(); RebuildCards(); }, null, null, configured ? Ui.Green : Ui.Text));
@@ -555,6 +667,8 @@ namespace UsageBuddy
             var (c, x) = await Task.Run(() => (LimitsReader.ReadClaude(), LimitsReader.ReadCodex()));
             claude = c;
             codex = x;
+            History.Add("claude", claude);
+            History.Add("codex", codex);
             UpdateCharacter();
             if (view != View.Menu) RebuildCards();
             CheckAlerts();
@@ -574,12 +688,16 @@ namespace UsageBuddy
                 if (m <= 0) return;
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 bool stale = claude == null || now - claude.CapturedAt >= m * 60;
-                bool cooled = (DateTime.Now - ClaudePoller.LastAttempt).TotalMinutes >= Math.Min(m, 10);
-                if (!stale || !cooled || ClaudePoller.FindClaude() == null) return;
+                // 失敗第一次：5 分鐘後重試；連續失敗：照平常的間隔
+                double wait = failStreak == 1 ? 5 : m;
+                bool cooled = (DateTime.Now - ClaudePoller.LastAttempt).TotalMinutes >= wait;
+                if (!stale || !cooled || IsQuiet(DateTime.Now) || ClaudePoller.FindClaude() == null) return;
             }
             if (view == View.Panel) RebuildCards();
-            await ClaudePoller.PingAsync();
+            bool ok = await ClaudePoller.PingAsync();
+            failStreak = ok ? 0 : failStreak + 1;
             claude = await Task.Run(() => LimitsReader.ReadClaude());
+            History.Add("claude", claude);
             UpdateCharacter();
             if (view != View.Menu) RebuildCards();
             CheckAlerts();
@@ -671,6 +789,20 @@ namespace UsageBuddy
             Check("Claude 每週額度", claude?.Week);
             Check("Codex 5 小時額度", codex?.FiveHour);
             Check("Codex 每週額度", codex?.Week);
+
+            // 預測 30 分鐘內會用完：提醒一次（每個重置週期最多一次）
+            void Predict(string key, string prov, ProviderLimits p)
+            {
+                if (p?.FiveHour == null) return;
+                var pr = History.Predict(prov, p.FiveHour, true, p.CapturedAt);
+                string k = key + p.FiveHour.ResetsAt;
+                if (pr == null || !pr.RunsOut || pr.Eta.TotalMinutes > 30 || !predAlerted.Add(k)) return;
+                Say(key + "：" + pr.Text + "，省著點用喔！", 6000);
+                if (settings.Notify && tray != null)
+                    tray.ShowBalloonTip(5000, "額度預測", key + "：" + pr.Text, WF.ToolTipIcon.Warning);
+            }
+            Predict("Claude 5 小時額度", "claude", claude);
+            Predict("Codex 5 小時額度", "codex", codex);
         }
 
         // ---------------- 系統匣圖示 ----------------

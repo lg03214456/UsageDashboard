@@ -11,7 +11,7 @@
     <RootNamespace>UsageBuddy</RootNamespace>
     <StartupObject>UsageBuddy.Program</StartupObject>
     <Product>額度小幫手</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
