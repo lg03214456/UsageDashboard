@@ -20,6 +20,10 @@ namespace UsageBuddy
             if (args.Any(a => a.Equals("--statusline", StringComparison.OrdinalIgnoreCase)))
                 return StatusLine.Run();
 
+            // Antigravity CLI（agy）狀態列模式：agy 每次會把 JSON 從 stdin 傳進來
+            if (args.Any(a => a.Equals("--agv-statusline", StringComparison.OrdinalIgnoreCase)))
+                return AntigravityReader.RunStatusLine();
+
             // 只允許開一個小人物
             using var mutex = new Mutex(true, "UsageBuddy_SingleInstance", out bool isNew);
             if (!isNew) return 0;
@@ -85,10 +89,10 @@ namespace UsageBuddy
                     note = "有 rate_limits 欄位，但沒有 5 小時 / 每週資料";
                     if (f != null || w != null)
                     {
-                        note = "OK 已收到額度：5h " + (f != null ? Math.Round(f.Remaining) + "%" : "-") + "，週 " + (w != null ? Math.Round(w.Remaining) + "%" : "-");
+                        note = "OK 已收到額度：5h " + (f != null ? Math.Round(f.Remaining) + "%" : "-") + "，Week " + (w != null ? Math.Round(w.Remaining) + "%" : "-");
                         Save(f, w);
                         if (f != null) parts.Add("5h 剩 " + Math.Round(f.Remaining) + "%");
-                        if (w != null) parts.Add("週 剩 " + Math.Round(w.Remaining) + "%");
+                        if (w != null) parts.Add("Week 剩 " + Math.Round(w.Remaining) + "%");
                     }
                 }
             }

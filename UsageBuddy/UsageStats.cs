@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace UsageBuddy
 {
-    /// <summary>每日 token 用量（讀本機的 Claude Code 與 Codex 紀錄檔）。</summary>
+    /// <summary>每日 token 用量（讀本機的 Claude Code、Codex 紀錄檔，以及 agy 狀態列累計的 AGV 用量）。</summary>
     public static class UsageStats
     {
         public class Day
@@ -14,6 +14,7 @@ namespace UsageBuddy
             public DateTime Date;
             public long Claude;
             public long Codex;
+            public long Agv;     // Antigravity（從 agy 狀態列累計）
         }
 
         public static List<Day> Load(int days)
@@ -24,6 +25,14 @@ namespace UsageBuddy
 
             try { LoadClaude(map, since); } catch { }
             try { LoadCodex(map, since); } catch { }
+            try
+            {
+                foreach (var kv in AntigravityReader.ReadDailyTokens())
+                    if (DateTime.TryParseExact(kv.Key, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out var d) && map.TryGetValue(d, out var day))
+                        day.Agv += kv.Value;
+            }
+            catch { }
             return map.Values.OrderBy(x => x.Date).ToList();
         }
 

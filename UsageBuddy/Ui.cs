@@ -33,6 +33,9 @@ namespace UsageBuddy
         public static readonly SolidColorBrush Red = B("#E05555");
         public static readonly SolidColorBrush ClaudeDot = B("#D97757");
         public static readonly SolidColorBrush CodexDot = B("#10A37F");
+        public static readonly SolidColorBrush GeminiDot = B("#4C8DF6");
+        public static readonly SolidColorBrush AgClaudeDot = B("#A78BFA");
+        public static readonly SolidColorBrush ArgonDot = B("#F2994A");
 
         public static SolidColorBrush ColorFor(double remaining) =>
             remaining > 50 ? Green : remaining > 20 ? Amber : Red;

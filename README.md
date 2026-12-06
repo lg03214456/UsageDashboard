@@ -29,6 +29,15 @@
 
 不確定有沒有裝好？第一次開啟小額時會出現「設定導覽」，逐項幫你檢查；之後也可以從 設定 →「設定導覽」再打開。
 
+**一鍵安裝 CLI：** 設定導覽第一項按「一鍵安裝」，或在專案資料夾點兩下 `安裝CLI工具.bat`，會打開一個安裝視窗：
+
+1. 先列出 Claude Code、Codex CLI、Antigravity CLI（agy）哪些還沒裝
+2. 問一次「要開始安裝嗎？」，按 Y 後全自動安裝（全部使用官方指令；Codex CLI 需要 Node.js，沒有的話會先用 winget 安裝，可能會跳出「是否允許變更」）
+3. 最後列出結果，以及要登入的帳號：`claude`（Claude 帳號）、`codex`（ChatGPT 帳號）、`agy`（Google 帳號）。登入只要做一次
+4. 過程記錄在 `%APPDATA%\UsageBuddy\cli-install-log.txt`
+
+注意：安裝指令會從網路下載官方安裝程式，少數防毒軟體可能會跳警告；公司電腦若封鎖 PowerShell 或外部下載，可能無法安裝。
+
 ---
 
 ## 二、資料夾內容
@@ -39,7 +48,16 @@
 | `UsageBuddy\` | 程式原始碼（C# / WPF，.NET 10） |
 | `.build\` | 編譯時自動產生：專案專用的 .NET SDK 和暫存檔，可以刪掉 |
 | `release\` | 編譯結果：`UsageBuddy.exe`、給別人的 zip、授權文件 |
-| `舊版網頁儀表板\` | 第一版的網頁儀表板，可以不用 |
+| `安裝CLI工具.bat` / `tools.ps1` | 一鍵安裝 Claude Code、Codex CLI、Antigravity CLI |
+| `art\gen_sprites.py` | 產生小額的角色圖片（`UsageBuddy\Sprites\`、`UsageBuddy\Tray\`） |
+| `.github\workflows\release.yml` | GitHub 自動編譯：推上 `v` 開頭的標籤就會發佈到 Releases |
+
+### 版控與資安
+
+- **不會上傳的東西**（已寫在 `.gitignore`）：編譯產物（`.build\`、`release\`、zip）、紀錄檔、額度資料、測試輸出，以及 `.env`、金鑰、憑證，還有 `.claude`、`.codex`、`.gemini` 這些含登入資訊的資料夾。
+- **額度小幫手本身不存任何帳號、密碼或登入憑證**：額度只從 CLI 的紀錄檔或狀態列讀取，個人額度資料存在 `%APPDATA%\UsageBuddy\`，不在專案資料夾裡，所以不會被版控上傳。
+- 測試腳本存檔前會遮蔽 email、名字和各種 token。
+- GitHub Releases 會附上 `.sha256` 檢查碼，下載的人可以用 PowerShell 的 `Get-FileHash 檔名 -Algorithm SHA256` 比對，確認檔案沒被竄改。
 
 ---
 
@@ -82,9 +100,10 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 | 選單 → 詳細用量 | 最近 14 天每日 token 圖表（App 內視窗） |
 | 右下角系統匣圖示 | 顯示 / 隱藏小人物、結束 |
 | 遇到硬體小管家（小晶） | 兩個人走到彼此旁邊時會停下來打招呼聊一句，然後各自走開（每 90 秒最多一次）。需要兩邊都開著 |
+| 選單 → 只看 AGV（Antigravity） | 只顯示 Antigravity 的 Gemini、Claude/GPT、Argon 額度 |
 | 選單 → 自由走動 | 讓小額沿著螢幕底部走來走去（開著選單、拖曳中、睡著時會停下） |
 | 選單 → 設定 → Claude 每 30 分鐘自動更新 | 開：每半小時在背景更新 Claude 額度；關：只用面板上的 ↻ 手動更新 |
-| 選單 → 設定 → 長髮造型 | 切換小額的長髮 / 短髮造型 |
+| 選單 → 設定 → 人物大小 | 切換小額的大小：小 / 中 / 大（預設中），系統匣右鍵也能選 |
 | `Esc` | 關閉面板 |
 | 點兩下小額 | 換一句台詞 |
 | 選單 → 設定 → 夜間暫停自動更新 | 切換夜間不自動更新 Claude 的時段（預設 01:00–07:00），或關閉 |
@@ -183,6 +202,29 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 4. 結束程式
 
 最後把 `UsageBuddy.exe` 刪掉就移除乾淨了。Claude Code 和 Codex 本身的紀錄不會被刪除。
+
+---
+
+## Antigravity
+
+小額透過 **Antigravity CLI（agy）官方的「自訂狀態列」** 讀取 Antigravity 的額度，做法跟 Claude Code 狀態列一樣。項目前面都會加上「**AGV**」，跟 Claude Code 的額度區分：
+
+| 項目 | 內容 |
+|---|---|
+| Gemini | 5 小時額度、每週額度 |
+| Claude/GPT | 5 小時額度、每週額度（Antigravity 裡 Claude 和 GPT 共用同一個額度池） |
+| Argon | Gemini 4 Argon 的獨立額度，有這個額度時才會顯示 |
+
+**設定步驟（只要做一次）：**
+1. 安裝 agy：設定導覽按「一鍵安裝」，或執行 `安裝CLI工具.bat`
+2. 在 PowerShell 輸入 `agy`，選 Google OAuth 登入
+3. 設定導覽（或 設定 →「設定 agy 狀態列」）按「設定」：會在 `%USERPROFILE%\.gemini\antigravity-cli\settings.json` 加上狀態列設定（原檔會先備份；agy 原本的狀態列會保留）
+4. 打開 agy 用一下，小額就會收到額度
+
+**要知道的事：**
+- 額度在**你使用 agy 時**才會更新；只用 Antigravity 視窗版、不開 agy 的話，數字會停在上次的值（額度是帳號共用的，下次打開 agy 就會是最新的）
+- 小額只存額度和重置時間（`%APPDATA%\UsageBuddy\limits-agv.json`），**不存 email 或其他個人資料，不碰 Google 帳號登入，不另外吃額度**
+- 搬動 exe 位置後，要重新按一次「設定 agy 狀態列」
 
 ---
 

@@ -30,10 +30,11 @@ namespace UsageBuddy
             FontFamily = Ui.Font;
             // 不設「永遠在最上層」，避免按「設定」時跳出的確認視窗被擋在後面
             Loaded += (s, e) => Activate();
+            Activated += (s, e) => { if (IsLoaded) Rebuild(); };   // 從安裝視窗切回來時重新檢查
 
             var root = new StackPanel { Margin = new Thickness(26, 22, 26, 22) };
             root.Children.Add(Ui.T("嗨！我是小額", 20, Ui.Text, FontWeights.Bold));
-            var intro = Ui.T("我會幫你盯著 Claude 和 Codex 的額度。先確認幾件事，有打勾的就代表準備好了。", 13, Ui.Sub);
+            var intro = Ui.T("我會幫你盯著 Claude、Codex 和 Antigravity 的額度。先確認幾件事，有打勾的就代表準備好了。", 13, Ui.Sub);
             intro.Margin = new Thickness(0, 6, 0, 16);
             root.Children.Add(intro);
             root.Children.Add(list);
@@ -53,20 +54,45 @@ namespace UsageBuddy
         {
             list.Children.Clear();
 
+            // 0. 一鍵安裝 CLI 工具
+            var missing = CliTools.Missing();
+            list.Children.Add(Item(missing.Length == 0, "CLI 工具（Claude Code、Codex CLI、Antigravity CLI）",
+                missing.Length == 0
+                    ? "三個都裝好了。小額會透過它們讀取最新額度。"
+                    : "還沒安裝：" + string.Join("、", missing) + "。\n按「一鍵安裝」會打開安裝視窗，全部使用官方指令，裝好後各自用瀏覽器登入一次即可。",
+                missing.Length == 0 ? null : "一鍵安裝",
+                () =>
+                {
+                    if (!CliTools.LaunchInstaller())
+                        MessageBox.Show(this, "沒辦法打開安裝視窗，詳細原因記在 error.log。", "額度小幫手");
+                }));
+
             // 1. Codex
             bool codex = Directory.Exists(Path.Combine(AppPaths.CodexHome, "sessions"));
-            list.Children.Add(Item(codex, "Codex",
+            list.Children.Add(Item(codex, "ChatGPT/Codex",
                 codex ? "找到 Codex 的紀錄，會自動讀取額度，不用設定。"
                       : "還沒找到 Codex 的紀錄。用 Codex（CLI、VS Code 擴充套件或 Codex App）送出一則訊息後就會出現。",
                 null, null));
+
+            // 1b. Antigravity（選用）：透過 agy 狀態列讀取
+            bool agApp = Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "antigravity"));
+            bool agy = CliTools.FindAgy() != null;
+            if (agApp || agy)
+            {
+                bool agyLine = AgySetup.IsConfigured();
+                list.Children.Add(Item(agy && agyLine, "AGV（Antigravity：Gemini、Claude/GPT、Argon）",
+                    !agy ? "需要 Antigravity CLI（agy）才能讀取額度。請用上面的「一鍵安裝」裝好後，在 PowerShell 輸入 agy 登入 Google 帳號。"
+                    : agyLine ? "已設定 agy 狀態列。你用 agy 時，額度會即時更新。"
+                    : "按「設定」讓 agy 把額度交給小額（agy 原本的狀態列會保留）。",
+                    agy && !agyLine ? "設定" : null, () => { AgySetup.Run(); Rebuild(); }));
+            }
 
             // 2. Claude Code
             bool claude = ClaudePoller.FindClaude() != null;
             list.Children.Add(Item(claude, "Claude Code（終端機版）",
                 claude ? "已安裝。" :
-                "要看 Claude 額度需要它。請在 PowerShell 輸入下面這行安裝，裝好後輸入 claude 登入：\nirm https://claude.ai/install.ps1 | iex",
-                claude ? null : "複製指令",
-                () => { try { Clipboard.SetText("irm https://claude.ai/install.ps1 | iex"); } catch { } }));
+                "要看 Claude 額度需要它。用上面的「一鍵安裝」裝好後，在 PowerShell 輸入 claude 登入。",
+                null, null));
 
             // 3. 狀態列
             bool line = ClaudeSetup.IsConfigured();

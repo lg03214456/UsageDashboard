@@ -18,6 +18,10 @@ namespace UsageBuddy
         void Jump();
         void SetWalking(bool on, int dir);
         void Rest(bool on);
+        /// <summary>播一個特別動作幾秒（內建小額才有：happy / wave / worried / yawn）。</summary>
+        void Act(string action, double seconds) { }
+        /// <summary>額度掉很快時改成跑步。</summary>
+        void SetRun(bool on) { }
     }
 
     /// <summary>

@@ -7,15 +7,18 @@ using System.Windows.Media;
 
 namespace UsageBuddy
 {
-    /// <summary>詳細用量：最近 14 天每日 token（App 內視窗，不開瀏覽器）。</summary>
+    /// <summary>詳細用量：最近 7 / 14 / 30 天每日 token（App 內視窗，不開瀏覽器）。</summary>
     public class DetailsWindow : Window
     {
         readonly StackPanel body = new StackPanel();
+        readonly StackPanel rangeBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        readonly TextBlock title = Ui.T("", 18, Ui.Text, FontWeights.Bold);
+        int range = 7;   // 預設 7 天，跟 Week 額度對齊
 
         public DetailsWindow()
         {
             Title = "額度小幫手 — 詳細用量";
-            Width = 560;
+            Width = 600;
             Height = 620;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Ui.B("#1B2230");
@@ -24,15 +27,19 @@ namespace UsageBuddy
 
             var root = new DockPanel { Margin = new Thickness(24, 20, 24, 20) };
             var head = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-            head.Children.Add(Ui.T("每日 token 用量（最近 14 天）", 18, Ui.Text, FontWeights.Bold));
+            head.Children.Add(title);
             var legend = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
             legend.Children.Add(Ui.Dot(Ui.ClaudeDot));
             legend.Children.Add(Ui.T("Claude Code", 12, Ui.Sub));
             legend.Children.Add(new Border { Width = 18 });
             legend.Children.Add(Ui.Dot(Ui.CodexDot));
             legend.Children.Add(Ui.T("Codex", 12, Ui.Sub));
+            legend.Children.Add(new Border { Width = 18 });
+            legend.Children.Add(Ui.Dot(Ui.GeminiDot));
+            legend.Children.Add(Ui.T("AGV（Antigravity）", 12, Ui.Sub));
             head.Children.Add(legend);
-            head.Children.Add(Ui.T("只統計本機 CLI 的紀錄；網頁版的使用不包含在內。", 11, Ui.Dim));
+            head.Children.Add(rangeBar);
+            head.Children.Add(Ui.T("只統計本機 CLI 的紀錄（Claude Code、Codex、agy）；網頁版和 Antigravity 視窗版的使用不包含在內。\nAGV 從設定好 agy 狀態列之後才開始累計。", 11, Ui.Dim));
             DockPanel.SetDock(head, Dock.Top);
             root.Children.Add(head);
 
@@ -41,20 +48,55 @@ namespace UsageBuddy
             Content = root;
 
             Loaded += async (s, e) => await LoadAsync();
+            BuildRange();
+        }
+
+        /// <summary>7 / 14 / 30 天切換按鈕。</summary>
+        void BuildRange()
+        {
+            title.Text = "每日 token 用量（最近 " + range + " 天）";
+            rangeBar.Children.Clear();
+            foreach (var n in new[] { 7, 14, 30 })
+            {
+                bool on = n == range;
+                var b = new Border
+                {
+                    Child = Ui.T(n + " 天", 12, on ? Brushes.White : Ui.Sub),
+                    Background = on ? Ui.B("#3F7FE0") : Ui.B("#2E3646"),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(12, 4, 12, 5),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                int pick = n;
+                b.MouseLeftButtonUp += async (s, e) =>
+                {
+                    if (pick == range) return;
+                    range = pick;
+                    BuildRange();
+                    body.Children.Clear();
+                    body.Children.Add(Ui.T("讀取中…", 13, Ui.Sub));
+                    await LoadAsync();
+                };
+                rangeBar.Children.Add(b);
+            }
         }
 
         async Task LoadAsync()
         {
-            var days = await Task.Run(() => UsageStats.Load(14));
+            int n = range;
+            var days = await Task.Run(() => UsageStats.Load(n));
+            if (n != range) return;   // 讀取中又切換了別的天數
             body.Children.Clear();
 
-            long sumC = days.Sum(d => d.Claude), sumX = days.Sum(d => d.Codex);
-            var tiles = new UniformGrid2(2);
-            tiles.Add(Tile("Claude 14 天合計", UsageStats.Fmt(sumC), Ui.ClaudeDot));
-            tiles.Add(Tile("Codex 14 天合計", UsageStats.Fmt(sumX), Ui.CodexDot));
+            long sumC = days.Sum(d => d.Claude), sumX = days.Sum(d => d.Codex), sumA = days.Sum(d => d.Agv);
+            var tiles = new UniformGrid2(3);
+            tiles.Add(Tile("Claude " + n + " 天", UsageStats.Fmt(sumC), Ui.ClaudeDot));
+            tiles.Add(Tile("Codex " + n + " 天", UsageStats.Fmt(sumX), Ui.CodexDot));
+            tiles.Add(Tile("AGV " + n + " 天", UsageStats.Fmt(sumA), Ui.GeminiDot));
             body.Children.Add(tiles.Grid);
 
-            long max = Math.Max(1, days.Max(d => Math.Max(d.Claude, d.Codex)));
+            long max = Math.Max(1, days.Max(d => Math.Max(d.Claude, Math.Max(d.Codex, d.Agv))));
             foreach (var d in days.AsEnumerable().Reverse())
             {
                 var row = new Grid { Margin = new Thickness(0, 6, 0, 6) };
@@ -68,6 +110,7 @@ namespace UsageBuddy
                 var bars = new StackPanel();
                 bars.Children.Add(BarLine(d.Claude, max, Ui.ClaudeDot));
                 bars.Children.Add(BarLine(d.Codex, max, Ui.CodexDot));
+                bars.Children.Add(BarLine(d.Agv, max, Ui.GeminiDot));
                 Grid.SetColumn(bars, 1);
                 row.Children.Add(bars);
                 body.Children.Add(row);

@@ -23,6 +23,9 @@ namespace UsageBuddy
 
         readonly AppSettings settings = AppSettings.Load();
         ProviderLimits claude, codex;
+        AntigravityData ag;
+        readonly DispatcherTimer agTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        bool agReading;
         View view = View.None;
         string tab = "all";
 
@@ -61,6 +64,13 @@ namespace UsageBuddy
         DateTime restUntil = DateTime.MinValue;
         readonly HashSet<string> predAlerted = new HashSet<string>();
 
+        // 額度掉很快就跑步：每個額度記一個 10 分鐘內的起點
+        readonly Dictionary<string, (DateTime t, double v)> dropAnchor = new Dictionary<string, (DateTime, double)>();
+        DateTime runUntil = DateTime.MinValue;
+        string trayLevel;
+        static readonly string[] SizeNames = { "小", "中", "大" };
+        static readonly (double w, double h)[] SizeDims = { (104, 125), (130, 156), (168, 202) };
+
         public MainWindow()
         {
             Title = "額度小幫手";
@@ -71,7 +81,7 @@ namespace UsageBuddy
             ShowInTaskbar = false;
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 360;
+            Width = 400;   // 額度面板寬 380，要留邊界，不然右邊會被切掉
             Height = 640;
             FontFamily = Ui.Font;
 
@@ -90,10 +100,13 @@ namespace UsageBuddy
             palsTimer.Tick += (s, e) => PalsStep();
             palsTimer.Start();
             lifeTimer.Tick += (s, e) => LifeStep();
+            agTimer.Tick += async (s, e) => await RefreshAntigravityAsync();
+            agTimer.Start();
             lifeTimer.Start();
             Loaded += async (s, e) =>
             {
                 await RefreshAsync();
+                _ = RefreshAntigravityAsync();
                 // 啟動時先更新一次 Claude 額度（自動更新有開、而且有裝 Claude Code）
                 if (settings.ClaudeAutoMinutes > 0 && ClaudePoller.FindClaude() != null) MaybePingClaude(true);
                 if (!settings.FirstRunDone) OpenWizard();
@@ -219,7 +232,7 @@ namespace UsageBuddy
                 Activate();
                 bool opening = view != View.Menu;
                 SetView(opening ? View.Menu : View.None);
-                if (opening) Say(SummaryText(), 4500);
+                if (opening) bubbleArea.Content = null;   // 開選單時先收起對話泡泡，騰出空間（額度請看「額度總覽」）
             }
             mouseDown = false;
             charBox.ReleaseMouseCapture();
@@ -236,14 +249,32 @@ namespace UsageBuddy
 
         void RebuildCards()
         {
-            switch (view)
+            UIElement card = view switch
             {
-                case View.Menu: cardArea.Content = BuildMenu(); break;
-                case View.Panel: cardArea.Content = BuildPanel(); break;
-                case View.Settings: cardArea.Content = BuildSettings(); break;
-                default: cardArea.Content = null; break;
+                View.Menu => BuildMenu(),
+                View.Panel => BuildPanel(),
+                View.Settings => BuildSettings(),
+                _ => null
+            };
+            // 選單、設定、面板太長時可以捲動，不會把上面的選項擠出視窗外
+            double room = Height - (charBox?.ActualHeight > 0 ? charBox.ActualHeight : 220) - 24;
+            var scroll = card == null ? null : new ScrollViewer
+            {
+                Content = card,
+                MaxHeight = Math.Max(200, room),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Background = Brushes.Transparent
+            };
+            // 額度面板固定高度：切換「全部 / Claude / Codex / AGV」分頁時，視窗大小不會跳來跳去
+            if (scroll != null && view == View.Panel)
+            {
+                scroll.Height = scroll.MaxHeight;
+                if (card is FrameworkElement fe) fe.MinHeight = scroll.MaxHeight;   // 卡片底色也填滿，看起來大小一致
             }
-            hudArea.Content = settings.Pinned && view != View.Panel ? BuildHud() : null;
+            cardArea.Content = scroll;
+            // 常駐額度條只在沒開選單時顯示（開著選單時會把選單擠出去）
+            hudArea.Content = settings.Pinned && view == View.None ? BuildHud() : null;
         }
 
         UIElement BuildMenu()
@@ -254,6 +285,7 @@ namespace UsageBuddy
             sp.Children.Add(Ui.MenuRow("額度總覽", () => ShowPanel("all"), Ui.Icon("M4,20 V10 M10,20 V4 M16,20 V13 M22,20 H2")));
             sp.Children.Add(Ui.MenuRow("只看 Claude", () => ShowPanel("claude"), Ui.Dot(Ui.ClaudeDot)));
             sp.Children.Add(Ui.MenuRow("只看 Codex", () => ShowPanel("codex"), Ui.Dot(Ui.CodexDot)));
+            sp.Children.Add(Ui.MenuRow("只看 AGV（Antigravity）", () => ShowPanel("ag"), Ui.Dot(Ui.GeminiDot)));
             sp.Children.Add(Ui.Divider());
             sp.Children.Add(Ui.MenuRow("常駐顯示額度", TogglePin, Ui.Icon("M12,17 V22 M5,17 H19 L17,13 V4 H7 V13 Z"), Ui.Toggle(settings.Pinned)));
             sp.Children.Add(Ui.MenuRow("自由走動", ToggleWalk, Ui.Icon("M4,20 L8,13 L12,16 L16,8 L20,4", Ui.Text), Ui.Toggle(settings.Walk)));
@@ -272,13 +304,13 @@ namespace UsageBuddy
 
         UIElement BuildPanel()
         {
-            var card = Ui.CardBorderBox(340);
+            var card = Ui.CardBorderBox(380);
             var sp = new StackPanel();
 
             var head = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 6) };
             head.Children.Add(Ui.T("額度", 16, Ui.Text, FontWeights.Bold));
             var right = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var (id, label) in new[] { ("all", "全部"), ("claude", "Claude"), ("codex", "Codex") })
+            foreach (var (id, label) in new[] { ("all", "全部"), ("claude", "Claude"), ("codex", "ChatGPT"), ("ag", "AGV") })
             {
                 bool on = tab == id;
                 var b = new Border
@@ -301,15 +333,46 @@ namespace UsageBuddy
             head.Children.Add(right);
             sp.Children.Add(head);
 
-            if (tab != "codex")
+            if (tab == "all" || tab == "claude")
                 sp.Children.Add(Group("Claude", Ui.ClaudeDot, claude,
                     ClaudePoller.FindClaude() == null
                         ? "尚無資料：需要安裝 Claude Code（終端機版），請看 README。"
                         : "尚無資料：按右上角的 ↻，或在 Claude Code 送出一則訊息。",
                     () => MaybePingClaude(true)));
-            if (tab != "claude")
-                sp.Children.Add(Group("Codex", Ui.CodexDot, codex,
-                    "尚無資料：用 Codex CLI 或擴充套件送出一則訊息。"));
+            if (tab == "all" || tab == "codex")
+                sp.Children.Add(Group("ChatGPT/Codex", Ui.CodexDot, codex,
+                    "尚無資料：用 Codex（App、CLI 或擴充套件）送出一則訊息。12 月起 ChatGPT 聊天和 Codex 共用這份額度。",
+                    () => MaybePingCodex(true), "codex"));
+            if (tab == "all" || tab == "ag")
+            {
+                string agHint = "尚無資料：" + (string.IsNullOrEmpty(AntigravityReader.LastStatus) ? "讀取中…" : AntigravityReader.LastStatus)
+                                + "。資料來自 Antigravity CLI（agy），用 agy 時會即時更新。";
+                sp.Children.Add(Group("AGV Gemini", Ui.GeminiDot, ag?.Gemini, agHint, null, "ag-gemini"));
+                sp.Children.Add(Group("AGV Claude/GPT", Ui.AgClaudeDot, ag?.Claude, agHint, null, "ag-claude"));
+                if (ag?.Argon != null)
+                    sp.Children.Add(Group("AGV Argon", Ui.ArgonDot, ag.Argon, agHint, null, "ag-argon"));
+                if (ag?.Buckets != null && ag.Buckets.Count > 0)
+                {
+                    var raw = new StackPanel { Margin = new Thickness(0, 6, 0, 4) };
+                    raw.Children.Add(new TextBlock { Text = "agy 回報的每一個額度項目", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Sub, FontFamily = Ui.Font, Margin = new Thickness(0, 0, 0, 2) });
+                    foreach (var b in ag.Buckets)
+                    {
+                        string reset = b.W.ResetsAt == null ? "還沒開始計時" : Ui.ResetText(b.W);
+                        raw.Children.Add(new TextBlock
+                        {
+                            Text = b.Name + "（" + b.Id + "）：剩 " + Math.Round(b.W.Remaining) + "%　" + reset,
+                            FontSize = 11.5, Foreground = Ui.Dim, FontFamily = Ui.Font, TextWrapping = TextWrapping.Wrap
+                        });
+                    }
+                    sp.Children.Add(raw);
+                }
+                if (ag?.CreditsAvailable != null)
+                {
+                    string credits = "AGV AI 點數：剩 " + ag.CreditsAvailable.Value.ToString("N0")
+                                     + (ag.CreditsMonthly is double m && m > 0 ? " / " + m.ToString("N0") + "（" + Math.Round(ag.CreditsAvailable.Value / m * 100) + "%）" : "");
+                    sp.Children.Add(new TextBlock { Text = credits, FontSize = 12, Foreground = Ui.Sub, FontFamily = Ui.Font, Margin = new Thickness(0, 2, 0, 4) });
+                }
+            }
 
             var pin = Ui.MenuRow("常駐顯示在人物旁邊", TogglePin, null, Ui.Toggle(settings.Pinned));
             pin.Background = Ui.B("#262C38");
@@ -321,7 +384,7 @@ namespace UsageBuddy
             return card;
         }
 
-        UIElement Group(string name, Brush dot, ProviderLimits p, string hint, Action refresh = null)
+        UIElement Group(string name, Brush dot, ProviderLimits p, string hint, Action refresh = null, string provider = null)
         {
             var sp = new StackPanel { Margin = new Thickness(0, 6, 0, 4) };
             var head = new DockPanel { LastChildFill = false };
@@ -331,12 +394,14 @@ namespace UsageBuddy
             head.Children.Add(left);
             var right = new StackPanel { Orientation = Orientation.Horizontal };
             if (p != null) right.Children.Add(Ui.T("資料時間：" + Ui.Ago(p.CapturedAt), 11, Ui.Dim));
-            if (refresh != null && ClaudePoller.FindClaude() != null)
+            bool isCodex = provider == "codex";
+            bool busy = isCodex ? CodexPoller.Running : ClaudePoller.Running;
+            if (refresh != null && (isCodex ? CliTools.FindCodex() != null : ClaudePoller.FindClaude() != null))
             {
-                var btn = Ui.T("↻", 15, ClaudePoller.Running ? Ui.Dim : Ui.B("#8AB4FF"), FontWeights.Bold);
+                var btn = Ui.T("↻", 15, busy ? Ui.Dim : Ui.B("#8AB4FF"), FontWeights.Bold);
                 btn.Margin = new Thickness(8, -2, 0, 0);
-                btn.ToolTip = ClaudePoller.Running ? "更新中…" : "立即更新";
-                if (!ClaudePoller.Running)
+                btn.ToolTip = busy ? "更新中…" : "立即更新（會用掉一點點額度）";
+                if (!busy)
                 {
                     btn.Cursor = Cursors.Hand;
                     btn.MouseLeftButtonUp += (s, e) => { e.Handled = true; refresh(); };
@@ -353,10 +418,13 @@ namespace UsageBuddy
                 sp.Children.Add(new TextBlock { Text = hint, FontSize = 12, Foreground = Ui.Dim, FontFamily = Ui.Font, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 2) });
             else
             {
-                var prov = name.ToLowerInvariant();
-                sp.Children.Add(Ui.Bar("5 小時額度", p.FiveHour, false));
-                AddPrediction(sp, History.Predict(prov, p.FiveHour, true, p.CapturedAt));
-                sp.Children.Add(Ui.Bar("每週額度", p.Week, false));
+                var prov = provider ?? name.ToLowerInvariant();
+                if (p.FiveHour != null || p.Week == null)
+                {
+                    sp.Children.Add(Ui.Bar("5h", p.FiveHour, false));
+                    AddPrediction(sp, History.Predict(prov, p.FiveHour, true, p.CapturedAt));
+                }
+                sp.Children.Add(Ui.Bar("Week", p.Week, false));
                 AddPrediction(sp, History.Predict(prov, p.Week, false, p.CapturedAt));
                 var spark = Sparkline(prov, dot);
                 if (spark != null) sp.Children.Add(spark);
@@ -443,14 +511,25 @@ namespace UsageBuddy
             card.Background = new SolidColorBrush(Color.FromArgb(225, 18, 22, 30));
             card.Padding = new Thickness(12, 8, 12, 10);
             var sp = new StackPanel();
-            if (claude == null && codex == null)
+            if (claude == null && codex == null && ag == null)
                 sp.Children.Add(Ui.T("尚無額度資料", 12, Ui.Dim));
             else
             {
                 sp.Children.Add(Ui.Bar("Claude 5h", claude?.FiveHour, true));
-                sp.Children.Add(Ui.Bar("Claude 週", claude?.Week, true));
-                sp.Children.Add(Ui.Bar("Codex 5h", codex?.FiveHour, true));
-                sp.Children.Add(Ui.Bar("Codex 週", codex?.Week, true));
+                sp.Children.Add(Ui.Bar("Claude Week", claude?.Week, true));
+                sp.Children.Add(Ui.Bar("ChatGPT/Codex 5h", codex?.FiveHour, true));
+                sp.Children.Add(Ui.Bar("ChatGPT/Codex Week", codex?.Week, true));
+                if (ag?.Gemini != null)
+                {
+                    sp.Children.Add(Ui.Bar("AGV Gemini 5h", ag.Gemini.FiveHour, true));
+                    sp.Children.Add(Ui.Bar("AGV Gemini Week", ag.Gemini.Week, true));
+                }
+                if (ag?.Claude != null)
+                {
+                    sp.Children.Add(Ui.Bar("AGV Claude/GPT 5h", ag.Claude.FiveHour, true));
+                    sp.Children.Add(Ui.Bar("AGV Claude/GPT Week", ag.Claude.Week, true));
+                }
+                if (ag?.Argon != null) sp.Children.Add(Ui.Bar("AGV Argon Week", ag.Argon.Week, true));
             }
             card.Child = sp;
             card.Cursor = Cursors.Hand;
@@ -469,7 +548,7 @@ namespace UsageBuddy
             sp.Children.Add(title);
 
             sp.Children.Add(Ui.MenuRow("開機自動啟動", () => { AutoStart.Set(!AutoStart.IsOn()); RebuildCards(); }, null, Ui.Toggle(AutoStart.IsOn())));
-            sp.Children.Add(Ui.MenuRow("長髮造型", () => { settings.LongHair = !settings.LongHair; settings.Save(); UpdateCharacter(); RebuildCards(); }, null, Ui.Toggle(settings.LongHair)));
+            sp.Children.Add(Ui.MenuRow("人物大小：" + SizeNames[Math.Clamp(settings.Size, 0, 2)], () => SetSize((settings.Size + 1) % 3), null, Ui.T("切換", 12, Ui.Dim)));
             sp.Children.Add(Ui.MenuRow("額度低於 20% 時通知", () => { settings.Notify = !settings.Notify; settings.Save(); RebuildCards(); }, null, Ui.Toggle(settings.Notify)));
             sp.Children.Add(Ui.Divider());
 
@@ -481,6 +560,13 @@ namespace UsageBuddy
                 RebuildCards();
                 if (settings.ClaudeAutoMinutes > 0) MaybePingClaude(true);   // 打開時先跑一次
             }, null, Ui.Toggle(autoOn)));
+            sp.Children.Add(Ui.MenuRow("ChatGPT/Codex 每 30 分鐘自動更新", () =>
+            {
+                settings.CodexAutoMinutes = settings.CodexAutoMinutes > 0 ? 0 : 30;
+                settings.Save();
+                RebuildCards();
+                if (settings.CodexAutoMinutes > 0) MaybePingCodex(true);
+            }, null, Ui.Toggle(settings.CodexAutoMinutes > 0)));
             (int s, int e)[] quietPresets = { (-1, -1), (0, 6), (1, 7), (2, 8), (23, 7) };
             string quietLabel = settings.QuietStart < 0 ? "關閉" : settings.QuietStart.ToString("00") + ":00–" + settings.QuietEnd.ToString("00") + ":00";
             sp.Children.Add(Ui.MenuRow("夜間暫停自動更新：" + quietLabel, () =>
@@ -496,6 +582,10 @@ namespace UsageBuddy
             bool configured = ClaudeSetup.IsConfigured();
             sp.Children.Add(Ui.MenuRow(configured ? "Claude Code 狀態列：已設定 ✓" : "設定 Claude Code 狀態列",
                 () => { ClaudeSetup.Run(); RebuildCards(); }, null, null, configured ? Ui.Green : Ui.Text));
+            bool agyConfigured = AgySetup.IsConfigured();
+            if (agyConfigured || CliTools.FindAgy() != null)
+                sp.Children.Add(Ui.MenuRow(agyConfigured ? "agy 狀態列（AGV 額度）：已設定 ✓" : "設定 agy 狀態列（AGV 額度）",
+                    () => { AgySetup.Run(); RebuildCards(); }, null, null, agyConfigured ? Ui.Green : Ui.Text));
             sp.Children.Add(Ui.MenuRow(Skins.Available ? "自訂角色圖片：使用中" : "自訂角色圖片", () =>
             {
                 var dir = Skins.EnsureFolder();
@@ -548,7 +638,7 @@ namespace UsageBuddy
                     t.Tick += (s, e) =>
                     {
                         t.Stop();
-                        (charHost.Content as ICharacter)?.Jump();
+                        (charHost.Content as ICharacter)?.Act("wave", 2.6);
                         Say(reply, 3500);
                     };
                     t.Start();
@@ -612,9 +702,12 @@ namespace UsageBuddy
                 if (rnd.NextDouble() < .35) { pauseUntil = now.AddSeconds(1.5 + rnd.NextDouble() * 3); cv?.SetWalking(false, 0); return; }
                 if (rnd.NextDouble() < .3) walkDir = -walkDir;
             }
+            bool run = now < runUntil;
             cv?.SetWalking(true, walkDir);
+            cv?.SetRun(run);
 
             double speed = lastMood == Mood.Happy ? 1.6 : lastMood == Mood.Tired ? .7 : 1.1;
+            if (run) speed = 3.2;
             var area = CurrentWorkArea();
             double minLeft = area.Left - (Width - 8 - 230);
             double maxLeft = area.Right - Width;
@@ -662,6 +755,29 @@ namespace UsageBuddy
 
         // ---------------- 資料更新 ----------------
 
+        /// <summary>讀 agy 狀態列存下來的 Antigravity 額度（每 15 秒看一次檔案）。</summary>
+        async Task RefreshAntigravityAsync()
+        {
+            if (agReading) return;
+            agReading = true;
+            try
+            {
+                var d = await Task.Run(() => AntigravityReader.Read());
+                if (d != null)
+                {
+                    ag = d;
+                    History.Add("ag-gemini", ag.Gemini);
+                    History.Add("ag-claude", ag.Claude);
+                    History.Add("ag-argon", ag.Argon);
+                    UpdateCharacter();
+                    if (view != View.Menu) RebuildCards();
+                    CheckAlerts();
+                }
+                else if (view == View.Panel) RebuildCards();
+            }
+            finally { agReading = false; }
+        }
+
         async Task RefreshAsync()
         {
             var (c, x) = await Task.Run(() => (LimitsReader.ReadClaude(), LimitsReader.ReadCodex()));
@@ -673,6 +789,36 @@ namespace UsageBuddy
             if (view != View.Menu) RebuildCards();
             CheckAlerts();
             MaybePingClaude(false);
+            MaybePingCodex(false);
+        }
+
+        int codexFailStreak;
+
+        /// <summary>
+        /// 開了「ChatGPT/Codex 自動更新」而且資料太舊時，在背景叫 Codex CLI 回答一次。
+        /// 這樣在網頁、手機或別台電腦用掉的 ChatGPT/Codex 額度也抓得到。
+        /// </summary>
+        async void MaybePingCodex(bool force)
+        {
+            if (CodexPoller.Running) return;
+            if (!force)
+            {
+                int m = settings.CodexAutoMinutes;
+                if (m <= 0) return;
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                bool stale = codex == null || now - codex.CapturedAt >= m * 60;
+                double wait = codexFailStreak == 1 ? 5 : m;
+                bool cooled = (DateTime.Now - CodexPoller.LastAttempt).TotalMinutes >= wait;
+                if (!stale || !cooled || IsQuiet(DateTime.Now) || CliTools.FindCodex() == null) return;
+            }
+            if (view == View.Panel) RebuildCards();
+            bool ok = await CodexPoller.PingAsync();
+            codexFailStreak = ok ? 0 : codexFailStreak + 1;
+            codex = await Task.Run(() => LimitsReader.ReadCodex());
+            History.Add("codex", codex);
+            UpdateCharacter();
+            if (view != View.Menu) RebuildCards();
+            CheckAlerts();
         }
 
         /// <summary>
@@ -705,7 +851,9 @@ namespace UsageBuddy
 
         IEnumerable<double> AllRemaining()
         {
-            foreach (var w in new[] { claude?.FiveHour, claude?.Week, codex?.FiveHour, codex?.Week })
+            foreach (var w in new[] { claude?.FiveHour, claude?.Week, codex?.FiveHour, codex?.Week,
+                                      ag?.Gemini?.FiveHour, ag?.Gemini?.Week, ag?.Claude?.FiveHour, ag?.Claude?.Week,
+                                      ag?.Argon?.FiveHour, ag?.Argon?.Week })
                 if (w != null) yield return w.Remaining;
         }
 
@@ -730,14 +878,28 @@ namespace UsageBuddy
                 else { mood = Mood.Sleep; status = "快用完了…"; }
             }
             statusText.Text = status;
-            var key = antenna.ToString() + "|" + (lowest.HasValue ? Math.Round(lowest.Value).ToString() : "-") + "|" + settings.LongHair + "|" + Skins.Signature();
+            string level = Sprites.LevelFor(lowest);
+            bool useSprite = !Skins.Available && Sprites.Available;
+            var key = (useSprite ? level : antenna.ToString() + "|" + (lowest.HasValue ? Math.Round(lowest.Value).ToString() : "-"))
+                      + "|" + settings.Size + "|" + Skins.Signature();
             if (lastMood != mood || lastAntenna != key)
             {
-                charHost.Content = Skins.Available
-                    ? new SkinView(mood)
-                    : new CharacterView(mood, antenna, lowest, settings.LongHair);
+                FrameworkElement chr;
+                if (Skins.Available) chr = new SkinView(mood);
+                else if (useSprite) chr = new SpriteView(mood, level);
+                else chr = new CharacterView(mood, antenna, lowest, false);
+                var (w, h) = SizeDims[Math.Clamp(settings.Size, 0, 2)];
+                chr.Width = w;
+                chr.Height = h;
+                charHost.Content = chr;
+                if (charBox != null) charBox.Width = Math.Max(136, w + 12);
                 lastMood = mood;
                 lastAntenna = key;
+            }
+            if (tray != null && trayLevel != level)
+            {
+                var ic = Sprites.TrayIcon(level);
+                if (ic != null) { var old = tray.Icon; tray.Icon = ic; trayLevel = level; if (old != null && old != ic) old.Dispose(); }
             }
             if (tray != null)
             {
@@ -751,10 +913,16 @@ namespace UsageBuddy
         {
             string Part(string name, ProviderLimits p) =>
                 p == null ? name + "：還沒有資料"
-                          : name + "：5 小時剩 " + Pct(p.FiveHour) + "、每週剩 " + Pct(p.Week);
+                          : name + "：5h " + Pct(p.FiveHour) + "、Week " + Pct(p.Week);
             string Pct(LimitWindow w) => w == null ? "--" : Math.Round(w.Remaining) + "%";
-            if (claude == null && codex == null) return "我還在等額度資料喔～";
-            return Part("Claude", claude) + "\n" + Part("Codex", codex);
+            if (claude == null && codex == null && ag == null) return "我還在等額度資料喔～";
+            var text = Part("Claude", claude) + "\n" + Part("ChatGPT/Codex", codex);
+            if (ag != null)
+            {
+                text += "\n" + Part("AGV Gemini", ag.Gemini) + "\n" + Part("AGV Claude/GPT", ag.Claude);
+                if (ag.Argon != null) text += "\nAGV Argon：Week " + Pct(ag.Argon.Week);
+            }
+            return text;
         }
 
         readonly Dictionary<string, double> lastRemaining = new Dictionary<string, double>();
@@ -771,10 +939,22 @@ namespace UsageBuddy
                 {
                     Say(key + "重置了！可以盡情用囉～", 5000);
                     (charHost.Content as ICharacter)?.Jump();
+                    (charHost.Content as ICharacter)?.Act("happy", 2.5);
                     if (settings.Notify && tray != null)
                         tray.ShowBalloonTip(5000, "額度重置", key + "已經重置，又是滿滿的了！", WF.ToolTipIcon.Info);
                 }
                 lastRemaining[key] = r;
+
+                // 10 分鐘內掉 5% 以上：小額跑起來（接下來 3 分鐘）
+                var nowT = DateTime.Now;
+                if (!dropAnchor.TryGetValue(key, out var an) || nowT - an.t > TimeSpan.FromMinutes(10) || r > an.v)
+                    dropAnchor[key] = (nowT, r);
+                else if (an.v - r >= 5)
+                {
+                    if (nowT >= runUntil) Say("額度掉好快！我要跑起來了～", 3500);
+                    runUntil = nowT.AddMinutes(3);
+                    dropAnchor[key] = (nowT, r);
+                }
 
                 alerted.TryGetValue(key, out bool was);
                 if (r < 20 && !was && !w.IsReset)
@@ -786,9 +966,15 @@ namespace UsageBuddy
                 else if (r >= 30) alerted[key] = false;
             }
             Check("Claude 5 小時額度", claude?.FiveHour);
-            Check("Claude 每週額度", claude?.Week);
-            Check("Codex 5 小時額度", codex?.FiveHour);
-            Check("Codex 每週額度", codex?.Week);
+            Check("Claude Week", claude?.Week);
+            Check("ChatGPT/Codex 5 小時額度", codex?.FiveHour);
+            Check("ChatGPT/Codex Week", codex?.Week);
+            Check("AGV Gemini 5 小時額度", ag?.Gemini?.FiveHour);
+            Check("AGV Gemini Week", ag?.Gemini?.Week);
+            Check("AGV Claude/GPT 5 小時額度", ag?.Claude?.FiveHour);
+            Check("AGV Claude/GPT Week", ag?.Claude?.Week);
+            Check("AGV Argon 5 小時額度", ag?.Argon?.FiveHour);
+            Check("AGV Argon Week", ag?.Argon?.Week);
 
             // 預測 30 分鐘內會用完：提醒一次（每個重置週期最多一次）
             void Predict(string key, string prov, ProviderLimits p)
@@ -802,22 +988,43 @@ namespace UsageBuddy
                     tray.ShowBalloonTip(5000, "額度預測", key + "：" + pr.Text, WF.ToolTipIcon.Warning);
             }
             Predict("Claude 5 小時額度", "claude", claude);
-            Predict("Codex 5 小時額度", "codex", codex);
+            Predict("ChatGPT/Codex 5 小時額度", "codex", codex);
+            Predict("AGV Gemini 5 小時額度", "ag-gemini", ag?.Gemini);
+            Predict("AGV Claude/GPT 5 小時額度", "ag-claude", ag?.Claude);
         }
 
         // ---------------- 系統匣圖示 ----------------
 
         void BuildTray()
         {
-            tray = new WF.NotifyIcon { Icon = MakeTrayIcon(), Text = "額度小幫手", Visible = true };
+            tray = new WF.NotifyIcon { Icon = Sprites.TrayIcon("none") ?? MakeTrayIcon(), Text = "額度小幫手", Visible = true };
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add("顯示 / 隱藏小人物", null, (s, e) => ToggleVisible());
             menu.Items.Add("額度總覽", null, (s, e) => { if (!IsVisible) Show(); Activate(); ShowPanel("all"); });
             menu.Items.Add("詳細用量", null, (s, e) => OpenDetails());
+            var sizeMenu = new WF.ToolStripMenuItem("人物大小");
+            for (int i = 0; i < 3; i++)
+            {
+                int n = i;
+                var it = new WF.ToolStripMenuItem(SizeNames[i]) { Checked = settings.Size == i };
+                it.Click += (s, e) => SetSize(n);
+                sizeMenu.DropDownItems.Add(it);
+            }
+            sizeMenu.DropDownOpening += (s, e) => { for (int i = 0; i < 3; i++) ((WF.ToolStripMenuItem)sizeMenu.DropDownItems[i]).Checked = settings.Size == i; };
+            menu.Items.Add(sizeMenu);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add("結束", null, (s, e) => ExitApp());
             tray.ContextMenuStrip = menu;
             tray.MouseDoubleClick += (s, e) => ToggleVisible();
+        }
+
+        void SetSize(int n)
+        {
+            settings.Size = Math.Clamp(n, 0, 2);
+            settings.Save();
+            UpdateCharacter();
+            RebuildCards();
+            Say("這個大小可以嗎？", 2500);
         }
 
         void ToggleVisible()
