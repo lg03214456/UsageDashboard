@@ -1,14 +1,15 @@
 # 額度小幫手（UsageBuddy）
 
-一個常駐在 Windows 桌面的小人物，幫你盯著 **Claude** 和 **Codex** 訂閱方案的額度：
+一個常駐在 Windows 桌面的小人物，幫你盯著 **Claude**、**ChatGPT/Codex**、**Antigravity（AGV）** 三家訂閱方案的額度：
 
-- **5 小時額度剩餘 %**、**每週額度剩餘 %**，附重置倒數
+- **5 小時額度（5h）**、**每週額度（Week）** 剩餘 %，附重置倒數
 - 點小人物就能查看；也可以設定成**常駐顯示**，工作時一眼就看得到，不用再手動輸入 `/usage` 或 `/status`
-- 原創角色「小額」的表情跟著額度變：😊 充足 → 😑 偏低 → 😴 快用完
-- 額度低於 20% 時跳 Windows 通知
-- 可以查看最近 14 天的每日 token 用量
+- 原創角色「小額」：頭上的電池髮夾就是額度燈，動作跟著額度變（開心、喘氣、打哈欠、睡著、跑步……）
+- 三家每 30 分鐘在背景自動查詢一次，也可以按 ↻ 一起立即更新
+- 額度低於 20% 時跳 Windows 通知，並預測什麼時候會用完
+- 可以查看最近 7 / 14 / 30 天的每日 token 用量
 
-> 適用對象：Claude Pro / Max、ChatGPT 方案（含 Codex）的**訂閱制**用戶，Windows 10 / 11。
+> 適用對象：Claude Pro / Max、ChatGPT 方案（含 Codex）、Google AI 方案（Antigravity）的**訂閱制**用戶，Windows 10 / 11。
 
 ---
 
@@ -16,16 +17,17 @@
 
 | 項目 | 是否必要 | 說明 |
 |---|---|---|
-| **Claude Code** | 要看 Claude 額度就必要 | 只用 claude.ai 網頁版或 Claude 桌面聊天 App **抓不到** |
-| **Codex**（CLI、VS Code 擴充套件或 Codex App） | 要看 Codex 額度就必要 | 只用 ChatGPT 網頁版**抓不到** |
-| Claude Pro/Max 訂閱 | 要看 Claude 額度就必要 | 免費方案或 API Key 用戶不會有 5 小時 / 每週額度資料 |
+| **Claude Code** | 要看 Claude 額度就必要 | 背景自動查詢和即時更新都靠它 |
+| **Codex**（App、CLI 或 VS Code 擴充套件） | 要看 ChatGPT/Codex 額度就必要 | 有 Codex App 就讀得到；要背景自動查詢的話需要 **Codex CLI** |
+| **Antigravity CLI（agy）** | 要看 AGV 額度就必要 | 只裝 Antigravity 視窗版**抓不到**，一定要有 agy |
+| 各家的訂閱方案 | 必要 | 免費方案或 API Key 用戶不會有 5h / Week 額度資料 |
 | .NET 10 SDK | **不用手動安裝** | `編譯exe.bat` 找不到時會自動下載到專案的 `.build\dotnet\`，不動到系統。拿到 exe 的人什麼都不用裝 |
 
 > ⚠ **在 WSL（Windows 裡的 Linux）裡使用 Claude Code 或 Codex 的話，目前讀不到。** 紀錄會存在 Linux 那一側，額度小幫手找不到。請改用 Windows 原生版的 Claude Code / Codex。
 >
-> 程式本體裝在哪個槽都沒關係：額度小幫手讀的是使用者資料夾裡的 `.claude`、`.codex` 紀錄，會自動找到每個人自己的使用者資料夾。
+> 程式本體裝在哪個槽都沒關係：額度小幫手讀的是使用者資料夾裡的紀錄（`%USERPROFILE%` 底下），會自動找到每個人自己的使用者資料夾。
 
-**為什麼一定要裝 CLI？** 額度數字是伺服器回覆給 CLI 時附帶的，網頁版不會在你電腦上留下任何資料。
+**為什麼一定要裝 CLI？** 額度數字是伺服器回覆給 CLI 時附帶的。網頁版和聊天 App 不會在你電腦上留下額度資料，所以要靠 CLI 才拿得到。
 
 不確定有沒有裝好？第一次開啟小額時會出現「設定導覽」，逐項幫你檢查；之後也可以從 設定 →「設定導覽」再打開。
 
@@ -95,18 +97,18 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 |---|---|
 | **點小人物** | 打開選單 |
 | **按住拖曳** | 移動小人物（會記住位置） |
-| 選單 → 額度總覽 / 只看 Claude / 只看 Codex | 跳出額度面板 |
+| 選單 → 額度總覽 / 只看 Claude / 只看 Codex | 跳出額度面板（固定大小，可切換「全部 / Claude / ChatGPT / AGV」分頁；右上角 ↻ 三家一起立即更新） |
 | 選單 → 常駐顯示額度 | 開關常駐額度條；點常駐條可以展開詳細面板 |
-| 選單 → 詳細用量 | 最近 14 天每日 token 圖表（App 內視窗） |
+| 選單 → 詳細用量 | 每日 token 圖表，可切換 7 / 14 / 30 天（App 內視窗） |
 | 右下角系統匣圖示 | 顯示 / 隱藏小人物、結束 |
 | 遇到硬體小管家（小晶） | 兩個人走到彼此旁邊時會停下來打招呼聊一句，然後各自走開（每 90 秒最多一次）。需要兩邊都開著 |
 | 選單 → 只看 AGV（Antigravity） | 只顯示 Antigravity 的 Gemini、Claude/GPT、Argon 額度 |
 | 選單 → 自由走動 | 讓小額沿著螢幕底部走來走去（開著選單、拖曳中、睡著時會停下） |
-| 選單 → 設定 → Claude 每 30 分鐘自動更新 | 開：每半小時在背景更新 Claude 額度；關：只用面板上的 ↻ 手動更新 |
+| 選單 → 設定 → Claude / ChatGPT/Codex / AGV 每 30 分鐘自動更新 | 開（預設）：每半小時在背景更新該家額度；關：只用面板上的 ↻ 手動更新 |
 | 選單 → 設定 → 人物大小 | 切換小額的大小：小 / 中 / 大（預設中），系統匣右鍵也能選 |
 | `Esc` | 關閉面板 |
 | 點兩下小額 | 換一句台詞 |
-| 選單 → 設定 → 夜間暫停自動更新 | 切換夜間不自動更新 Claude 的時段（預設 01:00–07:00），或關閉 |
+| 選單 → 設定 → 夜間暫停自動更新 | 切換夜間不自動更新的時段（三家都適用，預設 01:00–07:00），或關閉 |
 | 選單 → 設定 → 閒聊與整點報時 | 開關小額的閒聊、坐下休息和整點報時 |
 | 選單 → 設定 → 自訂角色圖片 | 打開角色圖片資料夾，放入自己的 PNG 就能換角色（規則見資料夾裡的「說明.txt」） |
 | 選單 → 設定 → 設定導覽 | 重新打開第一次使用時的設定導覽 |
@@ -116,52 +118,64 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 
 ## 五、資料從哪裡來（運作邏輯）
 
-數字**最終來自 Anthropic / OpenAI 的伺服器**。額度小幫手不連網路，只讀 CLI 收到後存在本機的副本，每 15 秒讀一次。
+數字**最終來自各家（Anthropic、OpenAI、Google）的伺服器**。額度小幫手自己不連各家的伺服器，也不碰任何帳號登入資訊，只用兩種方式拿額度：
 
-### Claude
+1. **讀官方 CLI 留在本機的資料**：CLI 每次跟伺服器溝通時，伺服器會附上額度，CLI 透過官方的「狀態列」功能或紀錄檔交給小額。不花額度。
+2. **背景定期查詢**：資料超過 30 分鐘沒更新時，小額會在背景執行一次官方 CLI，讓它去跟伺服器拿最新額度。會用掉一點點額度。
+
+所有拿到的額度都存在 `%APPDATA%\UsageBuddy\`，只存百分比和重置時間，不存 email、帳號或對話內容。
+
+### 三家各怎麼抓
+
+| | 即時更新（你用 CLI 時） | 背景定期查詢（每 30 分鐘） |
+|---|---|---|
+| **Claude** | Claude Code 的官方狀態列 → `UsageBuddy.exe --statusline` → `limits-claude.json` | 背景執行 `claude -p`，用最輕的模型回答「OK」，從回應附帶的額度資訊取得數字 |
+| **ChatGPT/Codex** | Codex 每次回答都會把額度寫進 `%USERPROFILE%\.codex\sessions\` 的紀錄檔，小額讀最新一筆（App、CLI、擴充套件都會寫） | 背景執行 `codex exec`，回答「OK」後 Codex 會寫入新的額度紀錄 |
+| **AGV** | agy 的官方狀態列 → `UsageBuddy.exe --agv-statusline` → `limits-agv.json` | 在看不見的虛擬終端機裡打開 agy 互動模式，agy 啟動時就會透過狀態列交出額度，拿到後立刻關閉。通常不用提問、不花額度 |
 
 ```
-在 Claude Code 送出訊息
+例：Claude 的即時更新
+你在 Claude Code 送出訊息
   → Claude Code 呼叫 Anthropic 伺服器
-  → 伺服器回覆時附上帳號的 5 小時 / 每週已用 %、重置時間
-  → Claude Code 透過官方「狀態列」功能，把 rate_limits 交給 UsageBuddy.exe --statusline
+  → 伺服器回覆時附上帳號的 5h / Week 已用 %、重置時間
+  → Claude Code 透過官方狀態列，把額度交給 UsageBuddy.exe --statusline
   → 存成 %APPDATA%\UsageBuddy\limits-claude.json
-  → 小人物讀取
+  → 小人物每 15 秒讀一次
 ```
 
-設定狀態列之後，Claude Code 底部也會顯示「5h 剩 77% · 週 剩 59%」。
+### 背景定期查詢的規則
 
-#### Claude 自動更新（給主要用 Claude App / 網頁的人）
+- 某一家的資料超過 30 分鐘沒更新，才會查詢；你最近剛用過 CLI，就會跳過
+- 夜間暫停時段（預設 01:00–07:00）不會自動查詢，可以在設定調整或關閉
+- 設定裡可以分別關掉「Claude / ChatGPT/Codex / AGV 每 30 分鐘自動更新」
+- 額度面板右上角的 **↻**：三家一起立即查詢
+- 查詢失敗時，第一次 5 分鐘後重試，之後照平常的間隔
+- 每次查詢的結果記在 `%APPDATA%\UsageBuddy\` 的 `claude-ping-last.txt`、`codex-ping-last.txt`、`agv-ping-last.txt`
 
-在 Claude App 或網頁上聊天不會留下額度資料，所以小額會**每 30 分鐘在背景執行一次官方 Claude Code**（`claude -p`，用最輕的 Haiku 模型回答「OK」），從回應裡的額度資訊取得最新數字。
+### 第一次設定（狀態列）
 
-- 不讀任何登入憑證，等於代替你用了一次 Claude Code
-- 每次大約只用掉一點點額度；如果你最近才用過 Claude Code（資料夠新），就會跳過
-- 小額啟動時、以及打開這個設定時，會先更新一次
-- 設定 →「Claude 每 30 分鐘自動更新」可以關掉，關掉後只在你手動按更新時才會查
-- 額度面板的 Claude 欄位右上角有 ↻ 按鈕，點一下立即更新
-- 需要先安裝並登入 Claude Code
+Claude Code 和 agy 的狀態列要設定一次：小額的 設定 →「設定 Claude Code 狀態列」、「設定 agy 狀態列」，或在設定導覽裡按「設定」。
 
-### Codex
-
-```
-在 Codex 送出訊息
-  → Codex 呼叫 OpenAI 伺服器
-  → 伺服器回覆時附上 rate_limits（primary = 5 小時、secondary = 每週）
-  → Codex 寫入 %USERPROFILE%\.codex\sessions\年\月\日\rollout-xxx.jsonl
-  → 小人物讀取最新一筆
-```
+- 會修改各自的設定檔（`%USERPROFILE%\.claude\settings.json`、`%USERPROFILE%\.gemini\antigravity-cli\settings.json`），**改之前會先問你，並備份原檔**
+- 只加入 `statusLine` 一項，其他設定不動
+- agy 原本的狀態列會保留，額度顯示在它下面一行
 
 ### 每日 token 用量
 
-讀取本機的 Claude Code 紀錄（`.claude\projects`）和 Codex 紀錄（`.codex\sessions`），依日期加總。
+| | 資料來源 | 包含 |
+|---|---|---|
+| Claude | 本機的 Claude Code 紀錄（`%USERPROFILE%\.claude\projects`） | 只有 Claude Code |
+| Codex | 本機的 Codex 紀錄（`%USERPROFILE%\.codex\sessions`） | Codex App、CLI、擴充套件 |
+| AGV | agy 狀態列每次附帶的對話 token 數，小額累計存在 `agv-tokens.json` | 只有 agy，從設定狀態列之後開始累計 |
+
+網頁版、聊天 App、Antigravity 視窗版的 token 不會留在電腦上，所以不包含在內。
 
 ### 計算方式
 
 - **剩餘 % = 100 − 已用 %**
 - 已經過了重置時間 → 顯示 100%，並標示「已重置」
 - 顏色：🟢 剩餘 > 50%　🟡 > 20%　🔴 ≤ 20%
-- 小人物表情看 4 條裡**剩最少的那條**：> 50% 開心、10～50% 疲倦、≤ 10% 睡著
+- 小人物的表情和電池燈看**剩最少的那條**：> 50% 開心（綠 3 格）、20～50% 偏低（黃 2 格）、≤ 20% 快用完（紅 1 格會閃）
 
 ---
 
@@ -169,22 +183,31 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 
 ### 會吃掉我的額度嗎？
 
-**不會。** 額度小幫手完全不呼叫 AI，也不連網路，只讀本機檔案。
+**即時更新不會**，只讀 CLI 交給它的資料。**背景定期查詢會用掉一點點**：Claude 和 ChatGPT/Codex 每次問一句「OK」；AGV 通常不用提問。不想花任何額度的話，可以在設定關掉三個「每 30 分鐘自動更新」，需要時再按 ↻。
 
 ### 顯示的是哪個額度？
 
 | | 顯示的額度 | 哪些使用會扣這個額度 |
 |---|---|---|
-| Claude | Pro/Max 帳號的 5 小時和每週額度 | claude.ai 網頁、桌面 App、Claude Code，全部共用 |
-| Codex | ChatGPT 方案中 Codex 的 5 小時和每週額度 | Codex CLI、IDE 擴充套件、Codex App、網頁版 Codex 雲端任務（一般 ChatGPT 對話不算） |
+| Claude | Pro/Max 帳號的 5h 和 Week 額度 | claude.ai 網頁、Claude App、Claude Code，全部共用 |
+| ChatGPT/Codex | ChatGPT 方案的 5h 和 Week 額度 | 2026 年 12 月起，ChatGPT 聊天和 Codex（App、CLI、擴充套件、雲端任務）共用 |
+| AGV Gemini | Antigravity 的 Gemini 模型額度 | Antigravity 視窗版和 agy 共用。gemini.google.com 網頁和 Gemini App 是另一份，不算在內 |
+| AGV Claude/GPT | Antigravity 裡 Claude 和 GPT 模型共用的額度（agy 裡的代號是 `3p`） | 同上。跟 Claude Code 的 Claude 額度是分開的 |
+| AGV Argon | Gemini 4 Argon 的獨立額度 | 有這個額度時才會顯示 |
 
 ### 我在網頁上用，抓得到嗎？
 
-**間接抓得到。** 額度是帳號共用的，所以下次你用 CLI 送出訊息時，帶回來的百分比已經包含網頁上用掉的部分。只用網頁、不開 CLI 的話，數字會停在上次的狀態，面板上的「資料時間：X 分鐘前」會告訴你數字有多新。每日 token 圖表則不包含網頁的使用。
+**抓得到。** 額度是帳號共用的，背景定期查詢（或按 ↻）時，拿回來的百分比已經包含網頁上用掉的部分。面板上的「資料時間：X 分鐘前」會告訴你數字有多新。每日 token 圖表則不包含網頁的使用。
+
+### 各家官方的用量頁在哪？
+
+- Claude：claude.ai → 設定 → 用量
+- ChatGPT/Codex：chatgpt.com → 設定 → 用量，或在 Codex CLI 輸入 `/status`
+- AGV：Antigravity → 設定 → Models，或在 agy 輸入 `/usage`
 
 ### 會讀取我的帳號密碼或登入憑證嗎？
 
-**不會。** 只讀上面列出的檔案。唯一會修改的檔案是 Claude Code 的 `settings.json`，而且只在你按下「設定 Claude Code 狀態列」並確認之後才會改，改之前會先備份。
+**不會。** 只讀上面列出的檔案，背景查詢也是直接執行你已經登入好的官方 CLI。會修改的只有 Claude Code 和 agy 的狀態列設定，而且只在你按下設定並確認之後才會改，改之前會先備份。
 
 ### 我原本就有自訂的 Claude Code 狀態列
 
@@ -202,29 +225,6 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 4. 結束程式
 
 最後把 `UsageBuddy.exe` 刪掉就移除乾淨了。Claude Code 和 Codex 本身的紀錄不會被刪除。
-
----
-
-## Antigravity
-
-小額透過 **Antigravity CLI（agy）官方的「自訂狀態列」** 讀取 Antigravity 的額度，做法跟 Claude Code 狀態列一樣。項目前面都會加上「**AGV**」，跟 Claude Code 的額度區分：
-
-| 項目 | 內容 |
-|---|---|
-| Gemini | 5 小時額度、每週額度 |
-| Claude/GPT | 5 小時額度、每週額度（Antigravity 裡 Claude 和 GPT 共用同一個額度池） |
-| Argon | Gemini 4 Argon 的獨立額度，有這個額度時才會顯示 |
-
-**設定步驟（只要做一次）：**
-1. 安裝 agy：設定導覽按「一鍵安裝」，或執行 `安裝CLI工具.bat`
-2. 在 PowerShell 輸入 `agy`，選 Google OAuth 登入
-3. 設定導覽（或 設定 →「設定 agy 狀態列」）按「設定」：會在 `%USERPROFILE%\.gemini\antigravity-cli\settings.json` 加上狀態列設定（原檔會先備份；agy 原本的狀態列會保留）
-4. 打開 agy 用一下，小額就會收到額度
-
-**要知道的事：**
-- 額度在**你使用 agy 時**才會更新；只用 Antigravity 視窗版、不開 agy 的話，數字會停在上次的值（額度是帳號共用的，下次打開 agy 就會是最新的）
-- 小額只存額度和重置時間（`%APPDATA%\UsageBuddy\limits-agv.json`），**不存 email 或其他個人資料，不碰 Google 帳號登入，不另外吃額度**
-- 搬動 exe 位置後，要重新按一次「設定 agy 狀態列」
 
 ---
 
@@ -265,7 +265,9 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 | 搬動 exe 之後 Claude 不更新 | 到設定裡重新按一次「設定 Claude Code 狀態列」 |
 | Claude Code 底部沒出現「5h 剩 xx%」 | 在 VS Code 擴充套件裡狀態列可能不會被呼叫，請用終端機版 Claude Code |
 | 在 WSL 裡用 Claude Code / Codex | 目前不支援，請改用 Windows 原生版 |
-| Codex 顯示「尚無資料」 | 用 Codex 送出一則訊息；如果 Codex 裝在別的位置，設定環境變數 `CODEX_HOME` |
+| ChatGPT/Codex 顯示「尚無資料」 | 用 Codex 送出一則訊息，或安裝 Codex CLI 後按 ↻；如果 Codex 資料放在別的位置，設定環境變數 `CODEX_HOME` |
+| AGV 顯示「尚無資料」 | ① 一鍵安裝 agy 並在 PowerShell 輸入 `agy` 登入 ② 設定 → 設定 agy 狀態列 ③ 按面板的 ↻ |
+| 背景查詢一直失敗 | 看 `%APPDATA%\UsageBuddy\` 裡的 `*-ping-last.txt`，通常是 CLI 需要重新登入 |
 | 小人物不見了 | 右下角系統匣圖示 → 顯示 / 隱藏小人物 |
 | 編譯失敗 | 把錯誤訊息截圖給開發者；下載 SDK 失敗時，可以手動安裝 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | 編譯時說程式正在執行 | 先在系統匣圖示按「結束」再編譯 |
@@ -274,7 +276,8 @@ Codex 不用設定，用 Codex 送出一則訊息就會出現。
 
 ## 八、限制
 
-- 額度數字是「最後一次使用 CLI 當下」的狀態，不是即時向伺服器查詢。
+- 額度數字是「最後一次 CLI 和伺服器溝通當下」的狀態：你用 CLI 時即時更新，否則每 30 分鐘背景查詢一次（或按 ↻）。
 - exe 沒有數位簽章，第一次執行會出現 SmartScreen 提示。
-- Claude 額度資料來自 Claude Code 官方狀態列的 `rate_limits` 欄位；Codex 額度資料來自 Codex 本機紀錄檔的格式。官方改版時可能需要更新程式。
+- Claude、AGV 的額度來自各自 CLI 官方狀態列的資料；ChatGPT/Codex 來自 Codex 本機紀錄檔的格式。官方改版時可能需要更新程式。
+- AGV 的背景查詢需要 Windows 10 1809 以上（使用 Windows 內建的虛擬終端機）。
 - 角色「小額」是原創角色，不屬於任何既有作品。

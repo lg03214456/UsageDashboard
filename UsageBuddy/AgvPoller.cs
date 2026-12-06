@@ -1,18 +1,17 @@
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Text;
-using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace UsageBuddy
 {
     /// <summary>
-    /// 在背景用 agy 的官方 headless 模式（agy -p）問一句「OK」，拿到最新的 AGV 額度。
-    /// 拿額度的方式（依序嘗試）：
-    ///   1) agy 執行時有呼叫狀態列 → limits-agv.json 會被更新
-    ///   2) agy 的 JSON 輸出裡有 quota 欄位 → 直接存下來
-    /// 每次會用掉一點點 AGV 額度。這個做法還在實測，結果記在 agv-ping-last.txt。
+    /// 在背景取得最新的 AGV 額度：
+    /// 用 Windows 的虛擬終端機，在看不見的地方打開 agy 的「互動模式」。
+    /// agy 啟動、登入完成時就會呼叫狀態列（UsageBuddy.exe --agv-statusline），把額度交給小額。
+    /// 拿到額度就立刻關掉 agy。一般情況下不用問 agy 任何問題，所以不花額度；
+    /// 如果 25 秒內狀態列都沒動，才會問一句「OK」讓 agy 動起來（這時會用掉一點點額度）。
+    /// （agy -p 背景模式不會呼叫狀態列，實測拿不到額度，所以改用這個方法。）
     /// </summary>
     public static class AgvPoller
     {
@@ -21,124 +20,109 @@ namespace UsageBuddy
         public static string LastResult { get; private set; } = "";
 
         static string LimitsFile => Path.Combine(AppPaths.DataDir, "limits-agv.json");
+        static DateTime FileTime() => File.Exists(LimitsFile) ? File.GetLastWriteTimeUtc(LimitsFile) : DateTime.MinValue;
 
         public static async Task<bool> PingAsync()
         {
             if (Running) return false;
             Running = true;
             LastAttempt = DateTime.Now;
+            string screen = "";
             string diag = "";
             try
             {
                 var exe = CliTools.FindAgy();
                 if (exe == null) { LastResult = "找不到 Antigravity CLI（agy）"; return false; }
-                DateTime before = File.Exists(LimitsFile) ? File.GetLastWriteTimeUtc(LimitsFile) : DateTime.MinValue;
+                if (!AgySetup.IsConfigured()) { LastResult = "還沒設定 agy 狀態列（設定 →「設定 agy 狀態列」）"; return false; }
 
-                var work = Path.Combine(Path.GetTempPath(), "usagebuddy-ping");
+                // 固定的工作資料夾（空的），agy 只會在這裡面活動
+                var work = Path.Combine(AppPaths.DataDir, "agy-work");
                 Directory.CreateDirectory(work);
                 bool isCmd = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
-                var psi = new ProcessStartInfo(isCmd ? "cmd.exe" : exe)
+                string cmdLine = isCmd ? "cmd.exe /c \"" + exe + "\"" : "\"" + exe + "\"";
+
+                DateTime before = FileTime();
+                var result = await Task.Run(async () =>
                 {
-                    WorkingDirectory = work,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    RedirectStandardInput = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    StandardErrorEncoding = Encoding.UTF8
-                };
-                if (isCmd) { psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(exe); }
-                foreach (var a in new[] { "-p", "Reply with just: OK", "--output-format", "stream-json", "--print-timeout", "90s" })
-                    psi.ArgumentList.Add(a);
+                    using var pc = PseudoConsole.Start(cmdLine, work);
+                    var start = DateTime.Now;
+                    bool answeredTrust = false, askedOk = false;
+                    try
+                    {
+                        while ((DateTime.Now - start).TotalSeconds < 75)
+                        {
+                            await Task.Delay(500);
+                            if (FileTime() > before) return "OK";
+                            if (pc.HasExited) return "agy 自己結束了";
 
-                using var proc = Process.Start(psi);
-                try { proc.StandardInput.Close(); } catch { }
-                var outTask = proc.StandardOutput.ReadToEndAsync();
-                var errTask = proc.StandardError.ReadToEndAsync();
-                // 已知問題：agy -p 在沒有終端機時可能卡住，所以最多等 120 秒就結束它
-                var done = await Task.Run(() => proc.WaitForExit(120_000));
-                if (!done) { try { proc.Kill(true); } catch { } }
-                string output = done ? await outTask : "";
-                string err = done ? await errTask : "";
-                diag = "結束代碼：" + (done ? proc.ExitCode.ToString() : "逾時") + "；輸出 " + output.Length + " 字";
+                            string text = Clean(pc.Output);
+                            // 還沒登入：不要替使用者選登入方式
+                            if (Regex.IsMatch(text, @"Google OAuth|Sign in with|Log in with", RegexOptions.IgnoreCase)
+                                && !Regex.IsMatch(text, @"Authenticated|Logged in", RegexOptions.IgnoreCase))
+                                return "agy 需要登入：請在 PowerShell 輸入 agy 登入一次";
+                            // 第一次在這個資料夾開 agy，可能會問要不要信任這個資料夾（空的暫存資料夾，按 Enter 同意）
+                            if (!answeredTrust && Regex.IsMatch(text, @"trust", RegexOptions.IgnoreCase))
+                            {
+                                answeredTrust = true;
+                                pc.Send("\r");
+                                continue;
+                            }
+                            // 25 秒都沒動靜：問一句讓 agy 動起來
+                            if (!askedOk && (DateTime.Now - start).TotalSeconds > 25)
+                            {
+                                askedOk = true;
+                                pc.Send("Reply with just: OK\r");
+                            }
+                        }
+                        return "75 秒內 agy 都沒有回報額度";
+                    }
+                    finally
+                    {
+                        screen = Clean(pc.Output);
+                        pc.Send("/quit\r");
+                        await Task.Delay(800);
+                    }
+                });
 
-                // 1) 狀態列有被呼叫
-                await Task.Delay(800);
-                DateTime after = File.Exists(LimitsFile) ? File.GetLastWriteTimeUtc(LimitsFile) : DateTime.MinValue;
-                if (after > before) { LastResult = "OK（agy 狀態列）"; return true; }
-
-                // 2) JSON 輸出裡有 quota
-                if (TrySaveQuotaFromOutput(output)) { LastResult = "OK（agy 輸出）"; return true; }
-
-                LastResult = !done ? "agy 超過 120 秒沒回應"
-                           : (output + err).IndexOf("auth", StringComparison.OrdinalIgnoreCase) >= 0 ? "沒有拿到額度（可能需要在 PowerShell 輸入 agy 重新登入）"
-                           : "agy 有執行，但沒有回報額度";
+                await Task.Delay(300);
+                if (result == "OK" || FileTime() > before) { LastResult = "OK"; return true; }
+                LastResult = result;
                 return false;
             }
             catch (Exception ex)
             {
                 LastResult = "執行失敗：" + ex.Message;
+                diag = ex.ToString();
                 ErrorLog.Write("AGV 自動更新", ex);
                 return false;
             }
             finally
             {
                 Running = false;
-                if (!LastResult.StartsWith("OK")) ErrorLog.Write("AGV 自動更新失敗：" + LastResult);
+                if (LastResult != "OK") ErrorLog.Write("AGV 自動更新失敗：" + LastResult);
                 try
                 {
                     File.WriteAllText(Path.Combine(AppPaths.DataDir, "agv-ping-last.txt"),
                         DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + LastResult + "\n" + diag + "\n");
-                }
-                catch { }
-            }
-        }
-
-        /// <summary>在 agy 的 stream-json 輸出裡找 "quota" 物件，有的話存成 limits-agv.json。</summary>
-        static bool TrySaveQuotaFromOutput(string output)
-        {
-            if (string.IsNullOrEmpty(output) || output.IndexOf("\"quota\"", StringComparison.Ordinal) < 0) return false;
-            foreach (var raw in output.Split('\n'))
-            {
-                var line = raw.Trim();
-                if (!line.StartsWith("{") || !line.Contains("\"quota\"")) continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(line);
-                    if (Find(doc.RootElement, out var quota))
+                    // 失敗時把 agy 的畫面文字存起來給 Claude 檢查（遮蔽 email，只留最後 6000 字）
+                    if (LastResult != "OK" && screen.Length > 0)
                     {
-                        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                        var json = "{\"captured_at\":" + now + ",\"quota\":" + quota.GetRawText() + "}";
-                        var tmp = LimitsFile + ".tmp";
-                        File.WriteAllText(tmp, json);
-                        File.Move(tmp, LimitsFile, true);
-                        return true;
+                        var safe = Regex.Replace(screen, @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "(email 已遮蔽)");
+                        if (safe.Length > 6000) safe = safe.Substring(safe.Length - 6000);
+                        File.WriteAllText(Path.Combine(AppPaths.DataDir, "agv-ping-output.txt"), safe);
                     }
                 }
                 catch { }
             }
-            return false;
         }
 
-        /// <summary>遞迴找第一個名稱是 quota、內容是物件且裡面有 remaining_fraction 的欄位。</summary>
-        static bool Find(JsonElement e, out JsonElement quota)
+        /// <summary>去掉終端機的顏色、游標控制碼，只留文字。</summary>
+        static string Clean(string s)
         {
-            quota = default;
-            if (e.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var p in e.EnumerateObject())
-                {
-                    if (p.Name == "quota" && p.Value.ValueKind == JsonValueKind.Object && p.Value.GetRawText().Contains("remaining_"))
-                    { quota = p.Value; return true; }
-                    if (Find(p.Value, out quota)) return true;
-                }
-            }
-            else if (e.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var x in e.EnumerateArray()) if (Find(x, out quota)) return true;
-            }
-            return false;
+            s = Regex.Replace(s, @"\x1B\][^\x07\x1B]*(\x07|\x1B\\)", "");
+            s = Regex.Replace(s, @"\x1B\[[0-9;?]*[ -/]*[@-~]", "");
+            s = Regex.Replace(s, @"\x1B[@-_]", "");
+            return s;
         }
     }
 }
