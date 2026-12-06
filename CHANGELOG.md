@@ -1,16 +1,27 @@
 # 更新紀錄
 
-## v1.3.0（2026-12-05）
+## v1.3.0（2026-12-06）
 
 **新功能**
-- 串接 Antigravity（前面標示 AGV）：透過 Antigravity CLI（agy）官方狀態列讀取 Gemini、Claude/GPT 的 5 小時 / 每週額度，以及 Argon 的獨立額度；設定導覽可一鍵設定 agy 狀態列
-- 額度面板、常駐額度條、點擊摘要、低額度提醒、用完預測都包含 Antigravity
-- 選單新增「只看 Antigravity」；設定導覽會檢查 Antigravity
+- 串接 Antigravity（前面標示 AGV）：透過 Antigravity CLI（agy）官方狀態列讀取 Gemini、Claude/GPT 的 5h / Week 額度，以及 Argon 的獨立額度；設定導覽可一鍵設定 agy 狀態列
+- 額度面板的 AGV 分頁會列出 agy 回報的每一個額度項目，方便核對
 - 小額換新造型「額度電池」：頭上的電池髮夾就是額度燈（綠 3 格 / 黃 2 格 / 紅 1 格，快用完時最後一格會閃）
 - 新動作：走路、跑步（10 分鐘內額度掉 5% 以上）、喘氣（額度偏低）、打哈欠後睡著（快用完）、擔心（還沒有資料）、跟小晶打招呼時揮手、重置時開心歡呼
 - 系統匣圖示換成小額的頭，看電池顏色就知道額度狀況
 - 人物大小可以選小 / 中 / 大（預設中），在設定或系統匣右鍵選單切換
-- 一鍵安裝 CLI 工具：設定導覽的「一鍵安裝」或「安裝CLI工具.bat」，會一次裝好 Claude Code、Codex CLI（沒有 Node.js 會先用 winget 安裝）、Antigravity CLI（agy），全部使用官方指令，最後列出要登入的帳號
+- 一鍵安裝 CLI 工具：設定導覽的「一鍵安裝」或「安裝CLI工具.bat」，一次裝好 Claude Code、Codex CLI（沒有 Node.js 會先用 winget 安裝）、Antigravity CLI（agy）
+- Claude、ChatGPT/Codex、AGV 都會每 30 分鐘在背景自動查詢一次額度（設定裡可分別關閉），面板右上角的 ↻ 可以三家一起立即更新
+- 詳細用量加入 AGV 的每日 token，並可切換 7 / 14 / 30 天（預設 7 天）
+
+**調整**
+- 「Codex」改名「ChatGPT/Codex」：12 月起 ChatGPT 聊天和 Codex 共用額度
+- 「週」改為「Week」
+- 額度面板固定大小，切換分頁時不會跳動；開選單時暫時隱藏常駐額度條，選單和設定太長時可以捲動
+- 修正額度面板右邊被切掉
+
+**移除與資安**
+- 移除舊版網頁儀表板、Claude 測試腳本、舊的 Antigravity 讀取方式（連同 System.Management 套件）
+- 加強 .gitignore：排除紀錄檔、額度資料、金鑰憑證，以及 .claude、.codex、.gemini 等含登入資訊的資料夾
 
 ## v1.2.0（2026-12-01）
 

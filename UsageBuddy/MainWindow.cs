@@ -326,6 +326,17 @@ namespace UsageBuddy
                 b.MouseLeftButtonUp += (s, e) => { e.Handled = true; ShowPanel(capture); };
                 right.Children.Add(b);
             }
+            bool anyBusy = ClaudePoller.Running || CodexPoller.Running || AgvPoller.Running;
+            var refreshAll = Ui.T("↻", 16, anyBusy ? Ui.Dim : Ui.B("#8AB4FF"), FontWeights.Bold);
+            refreshAll.Margin = new Thickness(8, 0, 0, 0);
+            refreshAll.VerticalAlignment = VerticalAlignment.Center;
+            refreshAll.ToolTip = anyBusy ? "更新中…" : "全部立即更新（Claude、ChatGPT/Codex、AGV，會用掉一點點額度）";
+            if (!anyBusy)
+            {
+                refreshAll.Cursor = Cursors.Hand;
+                refreshAll.MouseLeftButtonUp += (s, e) => { e.Handled = true; RefreshAllNow(); };
+            }
+            right.Children.Add(refreshAll);
             var close = new Border { Child = Ui.Icon("M6,6 L18,18 M18,6 L6,18", Ui.Dim), Width = 28, Height = 26, Padding = new Thickness(6), Cursor = Cursors.Hand, Background = Brushes.Transparent, Margin = new Thickness(4, 0, 0, 0) };
             close.MouseLeftButtonUp += (s, e) => { e.Handled = true; SetView(View.None); };
             right.Children.Add(close);
@@ -346,7 +357,7 @@ namespace UsageBuddy
             if (tab == "all" || tab == "ag")
             {
                 string agHint = "尚無資料：" + (string.IsNullOrEmpty(AntigravityReader.LastStatus) ? "讀取中…" : AntigravityReader.LastStatus)
-                                + "。資料來自 Antigravity CLI（agy），用 agy 時會即時更新。";
+                                + "。資料來自 Antigravity CLI（agy），用 agy 時會即時更新，也會每 30 分鐘自動查詢。";
                 sp.Children.Add(Group("AGV Gemini", Ui.GeminiDot, ag?.Gemini, agHint, null, "ag-gemini"));
                 sp.Children.Add(Group("AGV Claude/GPT", Ui.AgClaudeDot, ag?.Claude, agHint, null, "ag-claude"));
                 if (ag?.Argon != null)
@@ -562,11 +573,18 @@ namespace UsageBuddy
             }, null, Ui.Toggle(autoOn)));
             sp.Children.Add(Ui.MenuRow("ChatGPT/Codex 每 30 分鐘自動更新", () =>
             {
-                settings.CodexAutoMinutes = settings.CodexAutoMinutes > 0 ? 0 : 30;
+                settings.CodexAutoMin = settings.CodexAutoMin > 0 ? 0 : 30;
                 settings.Save();
                 RebuildCards();
-                if (settings.CodexAutoMinutes > 0) MaybePingCodex(true);
-            }, null, Ui.Toggle(settings.CodexAutoMinutes > 0)));
+                if (settings.CodexAutoMin > 0) MaybePingCodex(true);
+            }, null, Ui.Toggle(settings.CodexAutoMin > 0)));
+            sp.Children.Add(Ui.MenuRow("AGV 每 30 分鐘自動更新", () =>
+            {
+                settings.AgvAutoMin = settings.AgvAutoMin > 0 ? 0 : 30;
+                settings.Save();
+                RebuildCards();
+                if (settings.AgvAutoMin > 0) MaybePingAgv(true);
+            }, null, Ui.Toggle(settings.AgvAutoMin > 0)));
             (int s, int e)[] quietPresets = { (-1, -1), (0, 6), (1, 7), (2, 8), (23, 7) };
             string quietLabel = settings.QuietStart < 0 ? "關閉" : settings.QuietStart.ToString("00") + ":00–" + settings.QuietEnd.ToString("00") + ":00";
             sp.Children.Add(Ui.MenuRow("夜間暫停自動更新：" + quietLabel, () =>
@@ -790,6 +808,42 @@ namespace UsageBuddy
             CheckAlerts();
             MaybePingClaude(false);
             MaybePingCodex(false);
+            MaybePingAgv(false);
+        }
+
+        int agvFailStreak;
+
+        /// <summary>AGV 資料太舊時，在背景用 agy -p 問一句，拿最新額度（也抓得到 Antigravity 視窗版用掉的）。</summary>
+        async void MaybePingAgv(bool force)
+        {
+            if (AgvPoller.Running) return;
+            if (!force)
+            {
+                int m = settings.AgvAutoMin;
+                if (m <= 0) return;
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                // 用檔案時間判斷：啟動時資料還沒讀進來，也不會白白多問一次
+                var agFile = System.IO.Path.Combine(AppPaths.DataDir, "limits-agv.json");
+                bool stale = !System.IO.File.Exists(agFile) || (DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(agFile)).TotalMinutes >= m;
+                double wait = agvFailStreak == 1 ? 5 : m;
+                bool cooled = (DateTime.Now - AgvPoller.LastAttempt).TotalMinutes >= wait;
+                if (!stale || !cooled || IsQuiet(DateTime.Now) || CliTools.FindAgy() == null) return;
+            }
+            if (view == View.Panel) RebuildCards();
+            bool ok = await AgvPoller.PingAsync();
+            agvFailStreak = ok ? 0 : agvFailStreak + 1;
+            await RefreshAntigravityAsync();
+            if (view == View.Panel) RebuildCards();
+        }
+
+        /// <summary>面板右上角的 ↻：三家一起立即更新。</summary>
+        void RefreshAllNow()
+        {
+            if (ClaudePoller.FindClaude() != null) MaybePingClaude(true);
+            if (CliTools.FindCodex() != null) MaybePingCodex(true);
+            if (CliTools.FindAgy() != null) MaybePingAgv(true);
+            Say("全部重新查詢中，等我一下～", 3000);
+            RebuildCards();
         }
 
         int codexFailStreak;
@@ -803,7 +857,7 @@ namespace UsageBuddy
             if (CodexPoller.Running) return;
             if (!force)
             {
-                int m = settings.CodexAutoMinutes;
+                int m = settings.CodexAutoMin;
                 if (m <= 0) return;
                 long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 bool stale = codex == null || now - codex.CapturedAt >= m * 60;

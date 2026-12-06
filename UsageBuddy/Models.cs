@@ -72,7 +72,8 @@ namespace UsageBuddy
         public int QuietEnd { get; set; } = 7;      // 夜間暫停自動更新：結束（點）
         public bool Chatter { get; set; } = true;   // 閒聊與整點報時
         public int ClaudeAutoMinutes { get; set; } = 30;   // 30 = 每半小時；0 = 只手動
-        public int CodexAutoMinutes { get; set; } = 0;   // ChatGPT/Codex 背景更新：0 = 關閉（預設），30 = 每半小時
+        public int CodexAutoMin { get; set; } = 30;   // ChatGPT/Codex 背景更新：30 = 每半小時（預設）；0 = 只手動
+        public int AgvAutoMin { get; set; } = 30;     // AGV（agy）背景更新：30 = 每半小時（預設）；0 = 只手動
         public int Size { get; set; } = 1;          // 人物大小：0 小、1 中（預設）、2 大
 
         public static AppSettings Load()
