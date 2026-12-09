@@ -47,6 +47,7 @@ namespace UsageBuddy
                     using var pc = PseudoConsole.Start(cmdLine, work);
                     var start = DateTime.Now;
                     bool answeredTrust = false, askedOk = false;
+                    DateTime? loginSeen = null;
                     try
                     {
                         while ((DateTime.Now - start).TotalSeconds < 75)
@@ -56,10 +57,17 @@ namespace UsageBuddy
                             if (pc.HasExited) return "agy 自己結束了";
 
                             string text = Clean(pc.Output);
-                            // 還沒登入：不要替使用者選登入方式
-                            if (Regex.IsMatch(text, @"Google OAuth|Sign in with|Log in with", RegexOptions.IgnoreCase)
-                                && !Regex.IsMatch(text, @"Authenticated|Logged in", RegexOptions.IgnoreCase))
-                                return "agy 需要登入：請在 PowerShell 輸入 agy 登入一次";
+                            // 還沒登入：不要替使用者選登入方式。
+                            // agy 剛啟動時常常會先短暫顯示「尚未登入」，過幾秒就自動登入好，所以要連續 15 秒都停在登入畫面才放棄
+                            string tail = text.Length > 1500 ? text.Substring(text.Length - 1500) : text;
+                            if (Regex.IsMatch(tail, @"Select login method|Google OAuth", RegexOptions.IgnoreCase))
+                            {
+                                loginSeen ??= DateTime.Now;
+                                if ((DateTime.Now - loginSeen.Value).TotalSeconds > 15)
+                                    return "agy 需要登入：請在 PowerShell 輸入 agy 登入一次";
+                                continue;
+                            }
+                            loginSeen = null;
                             // 第一次在這個資料夾開 agy，可能會問要不要信任這個資料夾（空的暫存資料夾，按 Enter 同意）
                             if (!answeredTrust && Regex.IsMatch(text, @"trust", RegexOptions.IgnoreCase))
                             {

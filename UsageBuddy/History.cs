@@ -9,7 +9,7 @@ namespace UsageBuddy
 {
     /// <summary>
     /// 額度歷史紀錄：%APPDATA%\UsageBuddy\history.jsonl，一行一筆。
-    /// 用來畫折線圖、預測額度什麼時候用完。只保留最近 8 天。
+    /// 用來畫折線圖、預測額度什麼時候用完、產生使用報表。檔案太大時只保留最近 35 天。
     /// </summary>
     public static class History
     {
@@ -66,12 +66,12 @@ namespace UsageBuddy
             }
         }
 
-        /// <summary>檔案超過 1 MB 時，只留最近 8 天。</summary>
+        /// <summary>檔案超過 2 MB 時，只留最近 35 天（使用報表最多看 30 天）。</summary>
         static void Prune()
         {
             var fi = new FileInfo(FilePath);
-            if (!fi.Exists || fi.Length < 1024 * 1024) return;
-            long since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 8 * 86400;
+            if (!fi.Exists || fi.Length < 2 * 1024 * 1024) return;
+            long since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 35 * 86400;
             var keep = LoadAll().Where(x => x.T >= since).Select(x => JsonSerializer.Serialize(x));
             File.WriteAllText(FilePath, string.Join("\n", keep) + "\n", new UTF8Encoding(false));
             cache = null;

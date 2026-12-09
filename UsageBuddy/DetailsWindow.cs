@@ -80,6 +80,31 @@ namespace UsageBuddy
                 };
                 rangeBar.Children.Add(b);
             }
+
+            // 產生使用報表（網頁），用目前選的天數
+            var rep = new Border
+            {
+                Child = Ui.T("📄 產生 " + range + " 天報表", 12, Brushes.White),
+                Background = Ui.B("#2F8F6B"),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 4, 12, 5),
+                Margin = new Thickness(12, 0, 0, 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "產生網頁報表（每日 token、額度變化、明細），存到「文件\\額度小幫手報表」並用瀏覽器打開；可以列印成 PDF"
+            };
+            rep.MouseLeftButtonUp += async (s, e) =>
+            {
+                int n = range;
+                ((TextBlock)rep.Child).Text = "產生中…";
+                try { await Task.Run(() => ReportBuilder.BuildAndOpen(n)); }
+                catch (Exception ex)
+                {
+                    ErrorLog.Write("產生使用報表", ex);
+                    MessageBox.Show(this, "報表產生失敗：" + ex.Message, "額度小幫手");
+                }
+                ((TextBlock)rep.Child).Text = "📄 產生 " + range + " 天報表";
+            };
+            rangeBar.Children.Add(rep);
         }
 
         async Task LoadAsync()
