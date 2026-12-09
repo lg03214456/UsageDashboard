@@ -59,6 +59,9 @@ namespace UsageBuddy
         // 自動更新重試、互動
         int failStreak;
         readonly DispatcherTimer lifeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        readonly DispatcherTimer fsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        readonly DispatcherTimer updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        bool fsHidden;   // 因為全螢幕而暫時躲起來（不是使用者自己隱藏的）
         int lastChimeHour = -1;
         DateTime nextChat = DateTime.Now.AddMinutes(8);
         DateTime restUntil = DateTime.MinValue;
@@ -78,6 +81,7 @@ namespace UsageBuddy
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             Topmost = true;
+            ShowActivated = false;   // 從隱藏變成顯示時不要搶走你正在用的視窗的焦點
             ShowInTaskbar = false;
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
@@ -102,6 +106,10 @@ namespace UsageBuddy
             lifeTimer.Tick += (s, e) => LifeStep();
             agTimer.Tick += async (s, e) => await RefreshAntigravityAsync();
             agTimer.Start();
+            fsTimer.Tick += (s, e) => FullscreenStep();
+            fsTimer.Start();
+            updateTimer.Tick += async (s, e) => await CheckUpdateAsync();
+            updateTimer.Start();
             lifeTimer.Start();
             Loaded += async (s, e) =>
             {
@@ -110,6 +118,10 @@ namespace UsageBuddy
                 // 啟動時先更新一次 Claude 額度（自動更新有開、而且有裝 Claude Code）
                 if (settings.ClaudeAutoMinutes > 0 && ClaudePoller.FindClaude() != null) MaybePingClaude(true);
                 if (!settings.FirstRunDone) OpenWizard();
+                // 啟動 1 分鐘後檢查一次新版本，之後每 6 小時一次
+                var first = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+                first.Tick += async (s2, e2) => { first.Stop(); await CheckUpdateAsync(); };
+                first.Start();
                 var today = DateTime.Now;
                 if (today.Month == 12 && (today.Day == 24 || today.Day == 25)) Say("聖誕快樂！今天也一起加油～", 5000);
                 else if (today.Month == 1 && today.Day == 1) Say("新年快樂！今年也請多多指教～", 5000);
@@ -139,6 +151,8 @@ namespace UsageBuddy
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
             };
+            // 輕輕上下浮動只需要每秒 30 格就很順；透明視窗每一格都要重畫，降低格數可以明顯省 CPU
+            Timeline.SetDesiredFrameRate(anim, 30);
             bob.BeginAnimation(TranslateTransform.YProperty, anim);
 
             var label = new Border
@@ -282,9 +296,11 @@ namespace UsageBuddy
             var card = Ui.CardBorderBox(240);
             card.Padding = new Thickness(6);
             var sp = new StackPanel();
+            if (UpdateChecker.HasNewer)
+                sp.Children.Add(Ui.MenuRow("🎉 有新版本 " + UpdateChecker.LatestTag + "，點我下載", OpenUpdatePage, null, null, Ui.Green));
             sp.Children.Add(Ui.MenuRow("額度總覽", () => ShowPanel("all"), Ui.Icon("M4,20 V10 M10,20 V4 M16,20 V13 M22,20 H2")));
             sp.Children.Add(Ui.MenuRow("只看 Claude", () => ShowPanel("claude"), Ui.Dot(Ui.ClaudeDot)));
-            sp.Children.Add(Ui.MenuRow("只看 Codex", () => ShowPanel("codex"), Ui.Dot(Ui.CodexDot)));
+            sp.Children.Add(Ui.MenuRow("只看 ChatGPT/Codex", () => ShowPanel("codex"), Ui.Dot(Ui.CodexDot)));
             sp.Children.Add(Ui.MenuRow("只看 AGV（Antigravity）", () => ShowPanel("ag"), Ui.Dot(Ui.GeminiDot)));
             sp.Children.Add(Ui.Divider());
             sp.Children.Add(Ui.MenuRow("常駐顯示額度", TogglePin, Ui.Icon("M12,17 V22 M5,17 H19 L17,13 V4 H7 V13 Z"), Ui.Toggle(settings.Pinned)));
@@ -596,6 +612,14 @@ namespace UsageBuddy
                 settings.Save();
                 RebuildCards();
             }, null, Ui.T("切換", 12, Ui.Dim)));
+            sp.Children.Add(Ui.MenuRow("全螢幕時自動躲起來", () => { settings.HideFullscreen = !settings.HideFullscreen; settings.Save(); RebuildCards(); }, null, Ui.Toggle(settings.HideFullscreen)));
+            sp.Children.Add(Ui.MenuRow("自動檢查新版本", () =>
+            {
+                settings.UpdateCheck = !settings.UpdateCheck;
+                settings.Save();
+                RebuildCards();
+                if (settings.UpdateCheck) _ = CheckUpdateAsync();
+            }, null, Ui.Toggle(settings.UpdateCheck)));
             sp.Children.Add(Ui.MenuRow("閒聊與整點報時", () => { settings.Chatter = !settings.Chatter; settings.Save(); RebuildCards(); }, null, Ui.Toggle(settings.Chatter)));
             bool configured = ClaudeSetup.IsConfigured();
             sp.Children.Add(Ui.MenuRow(configured ? "Claude Code 狀態列：已設定 ✓" : "設定 Claude Code 狀態列",
@@ -700,6 +724,8 @@ namespace UsageBuddy
             wizard.Show();
         }
 
+        static readonly TimeSpan WalkTick = TimeSpan.FromMilliseconds(33), IdleWalkTick = TimeSpan.FromMilliseconds(500);
+
         void ToggleWalk()
         {
             settings.Walk = !settings.Walk;
@@ -711,7 +737,14 @@ namespace UsageBuddy
         void WalkStep()
         {
             var cv = charHost.Content as ICharacter;
-            if (!settings.Walk || view != View.None || mouseDown || !IsVisible || lastMood == Mood.Sleep) { cv?.SetWalking(false, 0); return; }
+            if (!settings.Walk || view != View.None || mouseDown || !IsVisible || lastMood == Mood.Sleep)
+            {
+                cv?.SetWalking(false, 0);
+                // 沒在走路時不用每秒檢查 30 次，改成每 0.5 秒看一下就好（省電）
+                if (walkTimer.Interval != IdleWalkTick) walkTimer.Interval = IdleWalkTick;
+                return;
+            }
+            if (walkTimer.Interval != WalkTick) walkTimer.Interval = WalkTick;
             var now = DateTime.Now;
             if (now < pauseUntil) { cv?.SetWalking(false, 0); return; }
             if (now >= nextDecision)
@@ -1054,6 +1087,7 @@ namespace UsageBuddy
             tray = new WF.NotifyIcon { Icon = Sprites.TrayIcon("none") ?? MakeTrayIcon(), Text = "額度小幫手", Visible = true };
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add("顯示 / 隱藏小人物", null, (s, e) => ToggleVisible());
+            menu.Items.Add("叫小額回主螢幕", null, (s, e) => RecallToPrimary());
             menu.Items.Add("額度總覽", null, (s, e) => { if (!IsVisible) Show(); Activate(); ShowPanel("all"); });
             menu.Items.Add("詳細用量", null, (s, e) => OpenDetails());
             var sizeMenu = new WF.ToolStripMenuItem("人物大小");
@@ -1066,6 +1100,18 @@ namespace UsageBuddy
             }
             sizeMenu.DropDownOpening += (s, e) => { for (int i = 0; i < 3; i++) ((WF.ToolStripMenuItem)sizeMenu.DropDownItems[i]).Checked = settings.Size == i; };
             menu.Items.Add(sizeMenu);
+            var updItem = new WF.ToolStripMenuItem("檢查新版本");
+            updItem.Click += async (s, e) =>
+            {
+                if (UpdateChecker.HasNewer) { OpenUpdatePage(); return; }
+                bool newer = await UpdateChecker.CheckAsync();
+                if (newer) OpenUpdatePage();
+                else tray.ShowBalloonTip(4000, "額度小幫手", UpdateChecker.LatestTag == null
+                    ? "現在連不上 GitHub，稍後再試試。"
+                    : "已經是最新版（v" + UpdateChecker.Current.ToString(3) + "）", WF.ToolTipIcon.Info);
+            };
+            menu.Opening += (s, e) => updItem.Text = UpdateChecker.HasNewer ? "🎉 下載新版本 " + UpdateChecker.LatestTag : "檢查新版本";
+            menu.Items.Add(updItem);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add("結束", null, (s, e) => ExitApp());
             tray.ContextMenuStrip = menu;
@@ -1083,7 +1129,65 @@ namespace UsageBuddy
 
         void ToggleVisible()
         {
+            fsHidden = false;   // 使用者自己決定顯示或隱藏，全螢幕偵測就不插手這一次
             if (IsVisible) Hide(); else { Show(); Activate(); }
+        }
+
+        /// <summary>系統匣「叫小額回主螢幕」：跑到別的螢幕或找不到時，回到主螢幕右下角。</summary>
+        void RecallToPrimary()
+        {
+            fsHidden = false;
+            if (!IsVisible) Show();
+            var wa = SystemParameters.WorkArea;
+            Left = wa.Right - Width - 24;
+            Top = wa.Bottom - Height;
+            settings.Left = Left;
+            settings.Top = Top;
+            settings.Save();
+            Activate();
+            Say("我回來囉～", 2500);
+        }
+
+        /// <summary>全螢幕（遊戲、影片、簡報）在小額同一個螢幕上時暫時躲起來，結束後再出現。</summary>
+        void FullscreenStep()
+        {
+            if (!settings.HideFullscreen)
+            {
+                if (fsHidden) { fsHidden = false; Show(); }
+                return;
+            }
+            if (mouseDown) return;
+            bool fs = Fullscreen.IsActiveOnSameMonitor(new WindowInteropHelper(this).Handle);
+            if (fs && IsVisible && !fsHidden)
+            {
+                fsHidden = true;
+                SetView(View.None);
+                Hide();
+            }
+            else if (!fs && fsHidden)
+            {
+                fsHidden = false;
+                Show();
+            }
+        }
+
+        /// <summary>檢查 GitHub 上有沒有新版本；同一個新版本只主動提醒一次。</summary>
+        async Task CheckUpdateAsync()
+        {
+            if (!settings.UpdateCheck) return;
+            if (!await UpdateChecker.CheckAsync()) return;
+            if (view == View.Menu) RebuildCards();
+            if (settings.UpdateNotified == UpdateChecker.LatestTag) return;
+            settings.UpdateNotified = UpdateChecker.LatestTag;
+            settings.Save();
+            Say("有新版本 " + UpdateChecker.LatestTag + " 囉！點我打開選單就能下載～", 7000);
+            try { tray?.ShowBalloonTip(6000, "額度小幫手有新版本", UpdateChecker.LatestTag + " 已經發佈，到選單或系統匣圖示就能下載。", WF.ToolTipIcon.Info); } catch { }
+        }
+
+        void OpenUpdatePage()
+        {
+            try { Process.Start(new ProcessStartInfo(UpdateChecker.LatestUrl ?? ("https://github.com/" + UpdateChecker.Repo + "/releases/latest")) { UseShellExecute = true }); }
+            catch (Exception ex) { ErrorLog.Write("打開下載頁", ex); }
         }
 
         static SD.Icon MakeTrayIcon()

@@ -249,9 +249,22 @@ def render(svg, path):
     open(sp, "w").write(svg)
     subprocess.run(["rsvg-convert", sp, "-o", path], check=True)
     os.remove(sp)
+    slim(path)
+
+
+def slim(path):
+    """瘦身：轉成 256 色調色盤 PNG（畫面看不出差別，檔案約小 75%）。有裝 pyoxipng 的話再無損壓縮一次。"""
+    from PIL import Image
+    im = Image.open(path).convert("RGBA")
+    im.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(path, optimize=True)
+    try:
+        import oxipng
+        oxipng.optimize(path, level=4, strip=oxipng.StripChunks.safe())
+    except ImportError:
+        pass
 
 if __name__ == "__main__":
-    # 用法：python art/gen_sprites.py（需要 rsvg-convert）→ 覆寫 UsageBuddy/Sprites 與 UsageBuddy/Tray
+    # 用法：python art/gen_sprites.py（需要 rsvg-convert 和 Pillow；pyoxipng 可選）→ 覆寫 UsageBuddy/Sprites 與 UsageBuddy/Tray
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "..", "UsageBuddy", "Sprites")
     tdir = os.path.join(here, "..", "UsageBuddy", "Tray")

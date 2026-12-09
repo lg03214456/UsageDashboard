@@ -59,7 +59,7 @@ namespace UsageBuddy
                 try
                 {
                     File.AppendAllText(FilePath, JsonSerializer.Serialize(pt) + "\n", new UTF8Encoding(false));
-                    cache = null;
+                    cache?.Add(pt);   // 直接加進記憶體，不用整個檔案重讀
                     Prune();
                 }
                 catch (Exception ex) { ErrorLog.Write("寫入額度歷史", ex); }
@@ -79,7 +79,7 @@ namespace UsageBuddy
 
         static List<Pt> LoadAll()
         {
-            if (cache != null && (DateTime.Now - cacheTime).TotalSeconds < 10) return cache;
+            if (cache != null && (DateTime.Now - cacheTime).TotalMinutes < 30) return cache;
             var list = new List<Pt>();
             try
             {

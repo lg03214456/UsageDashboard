@@ -74,7 +74,10 @@ namespace UsageBuddy
         public int ClaudeAutoMinutes { get; set; } = 30;   // 30 = 每半小時；0 = 只手動
         public int CodexAutoMin { get; set; } = 30;   // ChatGPT/Codex 背景更新：30 = 每半小時（預設）；0 = 只手動
         public int AgvAutoMin { get; set; } = 30;     // AGV（agy）背景更新：30 = 每半小時（預設）；0 = 只手動
-        public int Size { get; set; } = 1;          // 人物大小：0 小、1 中（預設）、2 大
+        public int Size { get; set; } = 1;
+        public bool HideFullscreen { get; set; } = true;   // 全螢幕（遊戲、影片、簡報）時自動躲起來
+        public bool UpdateCheck { get; set; } = true;      // 自動檢查新版本（只連 GitHub）
+        public string UpdateNotified { get; set; }          // 已經通知過的新版本，避免重複提醒          // 人物大小：0 小、1 中（預設）、2 大
 
         public static AppSettings Load()
         {
